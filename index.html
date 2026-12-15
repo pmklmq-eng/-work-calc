@@ -55,6 +55,8 @@ const DEFAULT_SETTINGS = {
   takeHomeMonths: 3,  // 予想手取りに使う直近の月数
   dayHours: {},       // 曜日ごとの勤務時間（未設定は workHours）
   deduct: { resident: 0, residentYear: 2026, health: 0, pension: 0, insYear: 2026, insMonth: 4, empRate: 0.5, incomeTax: '' },
+  overtimeRate: 1.25, // 残業の割増率
+  holidayRate: 1.35,  // 休日出勤の割増率
   termsHistory: [],   // 途中変更の履歴 [{year, month, hourlyWage, workHours, dayHours}]
   allowanceHistory: [], // 手当の履歴 [{year, month, amount}] その年月以降の月額
 };
@@ -69,9 +71,10 @@ const avgHours = (cfg) => {
   return cfg.workDays.reduce((a, d) => a + getDayHours(cfg, d), 0) / cfg.workDays.length;
 };
 // 欠勤を差し引いた勤務時間（欠勤1日 = その月の平均勤務時間）
-const netHours = (hrs, wd, absent, cfg) => {
+const netHours = (hrs, wd, absent, cfg, absentH = 0) => {
   const avg = wd > 0 ? hrs / wd : avgHours(cfg);
-  return { hours: Math.max(0, hrs - absent * avg), absentHours: absent * avg };
+  const lost = absent * avg + absentH;
+  return { hours: Math.max(0, hrs - lost), absentHours: Math.min(hrs, lost) };
 };
 
 // 控除を入れてある場合の手取り計算。期限切れは null（＝手取り率で予想）
@@ -110,6 +113,7 @@ const termsFor = (cfg, y, m) => {
     hourlyWage: Number(best.h.hourlyWage) || cfg.hourlyWage,
     workHours: Number(best.h.workHours) || cfg.workHours,
     dayHours: best.h.dayHours || {},
+    workDays: Array.isArray(best.h.workDays) && best.h.workDays.length ? best.h.workDays : cfg.workDays,
   };
 };
 
@@ -149,6 +153,39 @@ const StepInput = ({ value, onChange, borderColor }) => (
       style={{ width: '24px', height: '24px', background: '#dcfce7', border: 'none', borderRadius: '5px', color: '#16a34a', fontWeight: '800', cursor: 'pointer', fontSize: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>+</button>
   </div>
 );
+
+const formatCurrency = (num) => Number(num).toLocaleString('ja-JP');
+
+// CSVを作ってダウンロード（Excelで文字化けしないようBOM付き）
+const downloadCsv = (filename, rows) => {
+  const esc = (v) => { const t = String(v ?? ''); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const text = '\uFEFF' + rows.map(r => r.map(esc).join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+// 欠勤（時間）・追加勤務（割増なし・時間）の入力行
+const ExtraInputs = ({ absentHours, extraHours, onAbsent, onExtra, absentDeduct, extraIncome, bg }) => {
+  const box = { padding: '8px', display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'center', minWidth: 0 };
+  const inp = { width: '64px', padding: '3px 2px', textAlign: 'center', border: '1.5px solid #d1d5db', borderRadius: '5px', fontSize: '13px', minWidth: 0 };
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderTop: '1px solid #f0f0f0', background: bg || 'transparent' }}>
+      <div style={{ ...box, borderRight: '1px solid #f0f0f0' }}>
+        <span style={{ fontSize: '10px', color: '#9ca3af', fontWeight: '600' }}>欠勤（時間）</span>
+        <input type="number" min="0" step="0.5" value={absentHours || ''} placeholder="0" onChange={e => onAbsent(e.target.value === '' ? 0 : Math.max(0, Number(e.target.value)))} style={{ ...inp, borderColor: '#fca5a5' }} />
+        <span style={{ fontSize: '10px', color: '#dc2626', fontWeight: '600', whiteSpace: 'nowrap' }}>{absentHours > 0 ? `−¥${formatCurrency(absentDeduct)}` : '　'}</span>
+      </div>
+      <div style={box}>
+        <span style={{ fontSize: '10px', color: '#9ca3af', fontWeight: '600', whiteSpace: 'nowrap' }}>追加勤務・割増なし（時間）</span>
+        <input type="number" min="0" step="0.5" value={extraHours || ''} placeholder="0" onChange={e => onExtra(e.target.value === '' ? 0 : Math.max(0, Number(e.target.value)))} style={{ ...inp, borderColor: '#a7f3d0' }} />
+        <span style={{ fontSize: '10px', color: '#059669', fontWeight: '600', whiteSpace: 'nowrap' }}>{extraHours > 0 ? `＋¥${formatCurrency(extraIncome)}` : '　'}</span>
+      </div>
+    </div>
+  );
+};
 
 const Collapse = ({ title, badge, open, onToggle, children }) => (
   <div style={{ marginBottom: '14px', border: '1.5px solid #e0e7ff', borderRadius: '10px', background: 'white' }}>
@@ -281,8 +318,8 @@ const WorkScheduleCalculator = () => {
         const dow = date.getDay();
         const dateStr = date.toDateString();
         const isNationalHoliday = holidays.some(h => h.toDateString() === dateStr) || yearEndHolidays.some(h => h.toDateString() === dateStr);
-        if (isNationalHoliday && ![0, 6].includes(dow) && settings.workDays.includes(dow)) holidayCount++;
-        if (!isHoliday(date, holidays, yearEndHolidays, settings)) { workDays++; hoursSum += getDayHours(cfgM, dow); }
+        if (isNationalHoliday && ![0, 6].includes(dow) && cfgM.workDays.includes(dow)) holidayCount++;
+        if (!isHoliday(date, holidays, yearEndHolidays, cfgM)) { workDays++; hoursSum += getDayHours(cfgM, dow); }
       }
 
       totalWorkDays += workDays;
@@ -293,6 +330,8 @@ const WorkScheduleCalculator = () => {
       const overtimeMinutes  = Number(saved.overtimeMinutes) || 0;
       const holidayDays      = Number(saved.holidayDays) || 0;
       const absentDays       = Number(saved.absentDays) || 0;
+      const absentHoursIn    = Number(saved.absentHours) || 0;
+      const extraHours       = Number(saved.extraHours) || 0;
       const finalAmount      = saved.finalAmount !== undefined && saved.finalAmount !== null ? Number(saved.finalAmount) : null;
       const sideManual       = Number(saved.sideIncome) || 0;
       const allowance        = getAllowance(settings.allowanceHistory, year, monthKey);
@@ -302,17 +341,18 @@ const WorkScheduleCalculator = () => {
       const takeHomePay    = saved.takeHomePay !== undefined && saved.takeHomePay !== null ? Number(saved.takeHomePay) : null;
 
       const actualWorkDays  = Math.max(0, workDays - absentDays);
-      const nh              = netHours(hoursSum, workDays, absentDays, cfgM);
+      const nh              = netHours(hoursSum, workDays, absentDays, cfgM, absentHoursIn);
       const baseIncome      = Math.round(nh.hours * hourlyWage);
       const absentDeduct    = Math.round(nh.absentHours * hourlyWage);
-      const overtimeIncome  = Math.round(hourlyWage * 1.25 / 6 * overtimeMinutes);
-      const holidayIncome   = Math.round(hourlyWage * 1.35 * avgHours(cfgM) * holidayDays);
+      const overtimeIncome  = Math.round(hourlyWage * (Number(settings.overtimeRate) || 1.25) / 6 * overtimeMinutes);
+      const holidayIncome   = Math.round(hourlyWage * (Number(settings.holidayRate) || 1.35) * avgHours(cfgM) * holidayDays);
+      const extraIncome     = Math.round(hourlyWage * extraHours);
       const autoCommute     = Math.round(settings.commuteDistance * 2 * (settings.commuteRate || 20) * actualWorkDays);
       const commuteIncome   = commuteOverride !== null ? commuteOverride : autoCommute;
-      const calculated      = baseIncome + overtimeIncome + holidayIncome;
+      const calculated      = baseIncome + overtimeIncome + holidayIncome + extraIncome;
       const partIncome      = finalAmount !== null ? finalAmount : calculated;
 
-      monthly.push({ month: monthKey, workDays, actualWorkDays, absentDays, overtimeMinutes, holidayDays, baseIncome, absentDeduct, overtimeIncome, holidayIncome, autoCommute, commuteIncome, commuteOverride, calculated, finalAmount, partIncome, sideIncome, sideManual, allowance, takeHomePay, total: partIncome + sideIncome + commuteIncome });
+      monthly.push({ month: monthKey, workDays, actualWorkDays, absentDays, absentHoursIn, extraHours, extraIncome, overtimeMinutes, holidayDays, baseIncome, absentDeduct, overtimeIncome, holidayIncome, autoCommute, commuteIncome, commuteOverride, calculated, finalAmount, partIncome, sideIncome, sideManual, allowance, takeHomePay, total: partIncome + sideIncome + commuteIncome });
     }
 
     const totalPartIncome   = monthly.reduce((sum, m) => sum + m.partIncome, 0);
@@ -362,16 +402,17 @@ const WorkScheduleCalculator = () => {
         let prevWd = 0, prevHrs = 0;
         for (let d = 1; d <= lastDay.getDate(); d++) {
           const pdt = new Date(year - 1, pm - 1, d);
-          if (!isHoliday(pdt, prevHolidays, prevYeh, settings)) { prevWd++; prevHrs += getDayHours(cfgP, pdt.getDay()); }
+          if (!isHoliday(pdt, prevHolidays, prevYeh, cfgP)) { prevWd++; prevHrs += getDayHours(cfgP, pdt.getDay()); }
         }
         const sv = prevYearData[pm] || {};
         const prevAbsent  = Number(sv.absentDays) || 0;
         const prevActualWd = Math.max(0, prevWd - prevAbsent);
         const prevFinal   = sv.finalAmount != null ? Number(sv.finalAmount) : null;
-        const prevBase    = Math.round(netHours(prevHrs, prevWd, prevAbsent, cfgP).hours * hourlyWage);
-        const prevOTInc   = Math.round(hourlyWage * 1.25 / 6 * (Number(sv.overtimeMinutes) || 0));
-        const prevHDInc   = Math.round(hourlyWage * 1.35 * avgHours(cfgP) * (Number(sv.holidayDays) || 0));
-        const prevPartAmt = prevFinal !== null ? prevFinal : prevBase + prevOTInc + prevHDInc;
+        const prevBase    = Math.round(netHours(prevHrs, prevWd, prevAbsent, cfgP, Number(sv.absentHours) || 0).hours * hourlyWage);
+        const prevOTInc   = Math.round(hourlyWage * (Number(settings.overtimeRate) || 1.25) / 6 * (Number(sv.overtimeMinutes) || 0));
+        const prevHDInc   = Math.round(hourlyWage * (Number(settings.holidayRate) || 1.35) * avgHours(cfgP) * (Number(sv.holidayDays) || 0));
+        const prevExInc   = Math.round(hourlyWage * (Number(sv.extraHours) || 0));
+        const prevPartAmt = prevFinal !== null ? prevFinal : prevBase + prevOTInc + prevHDInc + prevExInc;
         payPartIncome    += prevPartAmt;
         const prevSideAmt = (Number(sv.sideIncome) || 0) + getAllowance(settings.allowanceHistory, year - 1, pm);
         paySideIncome    += prevSideAmt;
@@ -430,7 +471,7 @@ const WorkScheduleCalculator = () => {
       let hrs = 0;
       for (let d = 1; d <= last.getDate(); d++) {
         const dt = new Date(ty, month - 1, d);
-        if (!isHoliday(dt, h, ye, settings)) hrs += getDayHours(cfgF, dt.getDay());
+        if (!isHoliday(dt, h, ye, cfgF)) hrs += getDayHours(cfgF, dt.getDay());
       }
       return hrs * cfgF.hourlyWage;
     };
@@ -459,7 +500,25 @@ const WorkScheduleCalculator = () => {
     y: year + offset,
     ...calculateFutureIncome(year + offset),
   }));
-  const formatCurrency = (num) => num.toLocaleString('ja-JP');
+  const exportMonthlyCsv = () => {
+    const delay = settings.paymentDelay || 0;
+    const head = ['勤務年', '勤務月', '支払月', '区分', '勤務日数', '欠勤日数', '欠勤時間', '基本給', '時間外', '休日出勤', '追加勤務(割増なし)', '最終調整額(入力時のみ)', 'パート収入', 'その他収入(手当含む)', '交通費', '総支給', '手取り(実績)', '予想手取り'];
+    const rows = [head];
+    calculateSchedule.monthly.forEach(m => {
+      const pt = m.takeHomePay === null ? predictTake(m.total, year, m.month) : null;
+      const pm = ((m.month - 1 + delay) % 12) + 1;
+      rows.push([year, m.month, pm, m.takeHomePay !== null ? '実績' : '予測', m.actualWorkDays, m.absentDays, m.absentHoursIn || 0, m.baseIncome, m.overtimeIncome, m.holidayIncome, m.extraIncome, m.finalAmount !== null ? m.finalAmount : '', m.partIncome, m.sideIncome, m.commuteIncome, m.total, m.takeHomePay !== null ? m.takeHomePay : '', pt ? pt.amount : '']);
+    });
+    downloadCsv(`work-calc-monthly-${year}.csv`, rows);
+  };
+  const exportYearlyCsv = () => {
+    const y = calculateSchedule.yearly;
+    const rows = [['年', '区分', '年間収入', '年間手取り', '備考']];
+    rows.push([year, '勤務月ベース(実績・予測混在)', y.totalIncome, '', '勤務した月の合計']);
+    rows.push([year, '支払月ベース(実績・予測混在)', y.payTotalIncome, y.totalTakeHome || '', `手取りは入力済み${y.takeHomeCount}か月分の合計`]);
+    futureYears.forEach(f => rows.push([f.y, '予測', f.income, f.take !== null ? f.take : '', '基本勤務＋手当の予想（残業・調整・交通費は含まない）']));
+    downloadCsv(`work-calc-yearly-${year}.csv`, rows);
+  };
 
   const updateMonth = (month, field, value) => {
     setAllYearsData(prev => ({
@@ -715,6 +774,16 @@ const WorkScheduleCalculator = () => {
                 )}
               </div>
 
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginBottom: '14px' }}>
+                <span style={{ fontSize: '12px', color: '#6b7280' }}>割増率 残業</span>
+                <input type="number" step="0.01" min="1" value={settingsDraft.overtimeRate ?? 1.25} onChange={e => setSettingsDraft(p => ({ ...p, overtimeRate: e.target.value === '' ? '' : Number(e.target.value) }))}
+                  style={{ width: '64px', padding: '8px 4px', border: '1.5px solid #d1d5db', borderRadius: '8px', fontSize: '16px', textAlign: 'center' }} />
+                <span style={{ fontSize: '12px', color: '#6b7280' }}>倍　休日出勤</span>
+                <input type="number" step="0.01" min="1" value={settingsDraft.holidayRate ?? 1.35} onChange={e => setSettingsDraft(p => ({ ...p, holidayRate: e.target.value === '' ? '' : Number(e.target.value) }))}
+                  style={{ width: '64px', padding: '8px 4px', border: '1.5px solid #d1d5db', borderRadius: '8px', fontSize: '16px', textAlign: 'center' }} />
+                <span style={{ fontSize: '12px', color: '#6b7280' }}>倍</span>
+              </div>
+
               {(() => {
                 const allOpen = !!(settingsDraft._openTerms && settingsDraft._openAllow && settingsDraft._openDeduct);
                 return (
@@ -747,6 +816,17 @@ const WorkScheduleCalculator = () => {
                         <button type="button" onClick={() => setSettingsDraft(p => ({ ...p, termsHistory: p.termsHistory.filter((_, j) => j !== i) }))} style={{ marginLeft: 'auto', border: 'none', background: '#fee2e2', color: '#dc2626', borderRadius: '8px', padding: '8px 10px', cursor: 'pointer', fontSize: '13px' }}>削除</button>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', marginTop: '6px' }}>
+                        <span style={{ fontSize: '12px', color: '#6b7280' }}>勤務曜日</span>
+                        {[1,2,3,4,5,6,0].map(d => {
+                          const cur = h.workDays || settingsDraft.workDays;
+                          const on = cur.includes(d);
+                          return (
+                            <button key={d} type="button" onClick={() => upd('workDays', on ? cur.filter(x => x !== d) : [...cur, d].sort())}
+                              style={{ width: '32px', height: '32px', borderRadius: '8px', border: '1.5px solid ' + (on ? '#6366f1' : '#d1d5db'), background: on ? '#6366f1' : 'white', color: on ? 'white' : '#6b7280', fontWeight: '700', fontSize: '13px', cursor: 'pointer' }}>{DAY_LABELS[d]}</button>
+                          );
+                        })}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', marginTop: '6px' }}>
                         <span style={{ fontSize: '12px', color: '#6b7280' }}>時給¥</span>
                         <input type="number" value={h.hourlyWage} onChange={e => upd('hourlyWage', Number(e.target.value))} style={{ ...inp, width: '80px' }} />
                         <span style={{ fontSize: '12px', color: '#6b7280' }}>1日</span>
@@ -756,7 +836,7 @@ const WorkScheduleCalculator = () => {
                       </div>
                       {h._open && (
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '6px' }}>
-                          {settingsDraft.workDays.map(d => (
+                          {(h.workDays || settingsDraft.workDays).map(d => (
                             <div key={d} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                               <span style={{ fontSize: '13px', fontWeight: '700', color: '#374151' }}>{DAY_LABELS[d]}</span>
                               <input type="number" min="0" max="24" step="0.5"
@@ -776,7 +856,7 @@ const WorkScheduleCalculator = () => {
                     </div>
                   );
                 })}
-                <button type="button" onClick={() => setSettingsDraft(p => ({ ...p, termsHistory: [...(p.termsHistory || []), { year, month: 1, hourlyWage: p.hourlyWage, workHours: p.workHours, dayHours: { ...(p.dayHours || {}) } }] }))} style={{ padding: '8px 14px', border: '1.5px dashed #6366f1', borderRadius: '8px', background: 'white', color: '#6366f1', fontWeight: '700', fontSize: '13px', cursor: 'pointer' }}>＋ 途中変更を追加</button>
+                <button type="button" onClick={() => setSettingsDraft(p => ({ ...p, termsHistory: [...(p.termsHistory || []), { year, month: 1, hourlyWage: p.hourlyWage, workHours: p.workHours, dayHours: { ...(p.dayHours || {}) }, workDays: [...p.workDays] }] }))} style={{ padding: '8px 14px', border: '1.5px dashed #6366f1', borderRadius: '8px', background: 'white', color: '#6366f1', fontWeight: '700', fontSize: '13px', cursor: 'pointer' }}>＋ 途中変更を追加</button>
               </Collapse>
 
               {/* 手取りを詳しく計算 */}
@@ -1034,23 +1114,26 @@ const WorkScheduleCalculator = () => {
                 let prevWd = 0, prevHrs = 0;
                 for (let d = 1; d <= lastDay.getDate(); d++) {
                   const pdt = new Date(prevYear, pm - 1, d);
-                  if (!isHoliday(pdt, prevHolidays, prevYeh, settings)) { prevWd++; prevHrs += getDayHours(cfgP, pdt.getDay()); }
+                  if (!isHoliday(pdt, prevHolidays, prevYeh, cfgP)) { prevWd++; prevHrs += getDayHours(cfgP, pdt.getDay()); }
                 }
                 const sv = (allYearsData[prevYear] || {})[pm] || {};
                 const prevOT       = Number(sv.overtimeMinutes) || 0;
                 const prevHD       = Number(sv.holidayDays) || 0;
                 const prevAbsent   = Number(sv.absentDays) || 0;
+                const prevAbsH     = Number(sv.absentHours) || 0;
+                const prevExH      = Number(sv.extraHours) || 0;
                 const prevActualWd = Math.max(0, prevWd - prevAbsent);
                 const prevFinal    = sv.finalAmount != null ? Number(sv.finalAmount) : null;
                 const prevAllowance = getAllowance(settings.allowanceHistory, prevYear, pm);
                 const prevSide     = (Number(sv.sideIncome) || 0) + prevAllowance;
                 const prevCO       = sv.commuteOverride != null ? Number(sv.commuteOverride) : null;
-                const prevNh       = netHours(prevHrs, prevWd, prevAbsent, cfgP);
+                const prevNh       = netHours(prevHrs, prevWd, prevAbsent, cfgP, prevAbsH);
                 const prevBase     = Math.round(prevNh.hours * cfgP.hourlyWage);
                 const prevAbsentDeduct = Math.round(prevNh.absentHours * cfgP.hourlyWage);
-                const prevOTInc    = Math.round(cfgP.hourlyWage * 1.25 / 6 * prevOT);
-                const prevHDInc   = Math.round(cfgP.hourlyWage * 1.35 * avgHours(cfgP) * prevHD);
-                const prevCalc    = prevBase + prevOTInc + prevHDInc;
+                const prevOTInc    = Math.round(cfgP.hourlyWage * (Number(settings.overtimeRate) || 1.25) / 6 * prevOT);
+                const prevHDInc   = Math.round(cfgP.hourlyWage * (Number(settings.holidayRate) || 1.35) * avgHours(cfgP) * prevHD);
+                const prevExInc    = Math.round(cfgP.hourlyWage * prevExH);
+                const prevCalc    = prevBase + prevOTInc + prevHDInc + prevExInc;
                 const prevPart    = prevFinal !== null ? prevFinal : prevCalc;
                 const prevAutoC    = Math.round(settings.commuteDistance * 2 * (settings.commuteRate || 20) * prevActualWd);
                 const prevCommute  = prevCO !== null ? prevCO : prevAutoC;
@@ -1100,6 +1183,9 @@ const WorkScheduleCalculator = () => {
                         <span style={{ fontSize: '10px', color: '#e11d48', fontWeight: '600' }}>{prevHD}日 → ¥{formatCurrency(prevHDInc)}</span>
                       </div>
                     </div>
+                    <ExtraInputs absentHours={prevAbsH} extraHours={prevExH}
+                      onAbsent={v => updatePrevMonth('absentHours', v)} onExtra={v => updatePrevMonth('extraHours', v)}
+                      absentDeduct={Math.round(prevNh.absentHours * cfgP.hourlyWage)} extraIncome={prevExInc} />
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderTop: '1px solid #f0f0f0' }}>
                       <div style={{ padding: '10px 8px', borderRight: '1px solid #f0f0f0', background: '#fffdf5', display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'center' }}>
                         <span style={{ fontSize: '10px', color: '#9ca3af', fontWeight: '600' }}>最終調整額</span>
@@ -1254,6 +1340,9 @@ const WorkScheduleCalculator = () => {
                     </span>
                   </div>
                 </div>
+                <ExtraInputs absentHours={data.absentHoursIn} extraHours={data.extraHours}
+                  onAbsent={v => updateMonth(data.month, 'absentHours', v)} onExtra={v => updateMonth(data.month, 'extraHours', v)}
+                  absentDeduct={data.absentDeduct} extraIncome={data.extraIncome} />
                 {/* 入力行2: 最終調整額・その他収入 */}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0', borderTop: '1px solid #f0f0f0' }}>
                   {/* 最終調整額 */}
@@ -1370,6 +1459,10 @@ const WorkScheduleCalculator = () => {
             <TrendingUp size={20} color="#6366f1" /> 来年以降の予想年収
           </h2>
           <p style={{ fontSize: '11px', color: '#9ca3af', marginBottom: '8px' }}>※ 基本勤務＋手当での予想です（残業・調整・交通費は含みません）</p>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
+            <button type="button" onClick={exportMonthlyCsv} style={{ flex: '1 1 130px', padding: '8px', border: '1.5px solid #6366f1', borderRadius: '8px', background: 'white', color: '#6366f1', fontWeight: '700', fontSize: '12px', cursor: 'pointer' }}>月別CSV（{year}年）</button>
+            <button type="button" onClick={exportYearlyCsv} style={{ flex: '1 1 130px', padding: '8px', border: '1.5px solid #6366f1', borderRadius: '8px', background: 'white', color: '#6366f1', fontWeight: '700', fontSize: '12px', cursor: 'pointer' }}>年別CSV（実績＋予測）</button>
+          </div>
           <div style={{ marginBottom: '12px', padding: '8px 10px', background: '#faf5ff', border: '1px solid #e9d5ff', borderRadius: '8px', fontSize: '11px', color: '#6b7280', lineHeight: 1.6 }}>
             {calculateSchedule.yearly.takeHomeRatio !== null ? (
               <>予想手取り＝予想年収 × 手取り率 <b style={{ color: '#7c3aed' }}>{(calculateSchedule.yearly.takeHomeRatio * 100).toFixed(1)}%</b>（手取りを入れた直近{calculateSchedule.yearly.takeHomeRatioCount}か月の平均）</>
@@ -1428,36 +1521,10 @@ const WorkScheduleCalculator = () => {
 ReactDOM.createRoot(document.getElementById('root')).render(<WorkScheduleCalculator />);
 </script>
 <script>
-if ('serviceWorker' in navigator) {
-  const swCode = `
-    const CACHE = 'work-calc-v17';
-    self.addEventListener('install', e => {
-      e.waitUntil(caches.open(CACHE).then(c => c.addAll([
-        './', './index.html',
-        'https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js',
-        'https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js',
-        'https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js'
-      ]).catch(() => {})));
-      self.skipWaiting();
-    });
-    self.addEventListener('activate', e => {
-      e.waitUntil(caches.keys().then(keys =>
-        Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
-      ));
-      self.clients.claim();
-    });
-    self.addEventListener('fetch', e => {
-      e.respondWith(caches.match(e.request).then(r =>
-        r || fetch(e.request).then(res => {
-          const clone = res.clone();
-          caches.open(CACHE).then(c => c.put(e.request, clone));
-          return res;
-        })
-      ));
-    });
-  `;
-  const blob = new Blob([swCode], { type: 'application/javascript' });
-  navigator.serviceWorker.register(URL.createObjectURL(blob)).catch(() => {});
+if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('sw.js').catch(function () {});
+  });
 }
 </script>
 </body>
