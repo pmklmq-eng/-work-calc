@@ -325,14 +325,19 @@ const WorkScheduleCalculator = () => {
       return wd;
     };
     let total = 0;
+    let allowance = 0;
+    const addMonth = (y, m) => {
+      total += getWd(y, m);
+      allowance += getAllowance(settings.allowanceHistory, y, m);
+    };
     if (delay === 0) {
-      for (let m = 1; m <= 12; m++) total += getWd(targetYear, m);
+      for (let m = 1; m <= 12; m++) addMonth(targetYear, m);
     } else {
       // 前年(13-delay)月〜当年(12-delay)月分
-      for (let m = 13 - delay; m <= 12; m++) total += getWd(targetYear - 1, m);
-      for (let m = 1; m <= 12 - delay; m++) total += getWd(targetYear, m);
+      for (let m = 13 - delay; m <= 12; m++) addMonth(targetYear - 1, m);
+      for (let m = 1; m <= 12 - delay; m++) addMonth(targetYear, m);
     }
-    return total * settings.workHours * settings.hourlyWage;
+    return total * settings.workHours * settings.hourlyWage + allowance;
   };
 
   const futureYears = [1, 2, 3, 4, 5].map(offset => ({
@@ -1067,7 +1072,7 @@ const WorkScheduleCalculator = () => {
           <h2 style={{ fontSize: '16px', fontWeight: '800', color: '#1e1b4b', marginBottom: '2px', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <TrendingUp size={20} color="#6366f1" /> 来年以降の予想年収
           </h2>
-          <p style={{ fontSize: '11px', color: '#9ca3af', marginBottom: '16px' }}>※ 調整・手当なしの基本勤務での予想です</p>
+          <p style={{ fontSize: '11px', color: '#9ca3af', marginBottom: '16px' }}>※ 基本勤務＋設定した手当での予想です（残業・調整・交通費は含みません）</p>
 
           {/* カードリスト */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -1110,7 +1115,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(<WorkScheduleCalcula
 <script>
 if ('serviceWorker' in navigator) {
   const swCode = `
-    const CACHE = 'work-calc-v7';
+    const CACHE = 'work-calc-v8';
     self.addEventListener('install', e => {
       e.waitUntil(caches.open(CACHE).then(c => c.addAll([
         './', './index.html',
