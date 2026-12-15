@@ -52,6 +52,7 @@ const DEFAULT_SETTINGS = {
   paymentDelay: 1,
   commuteDistance: 0, // 片道距離（km）
   commuteRate: 20,    // 1kmあたりの単価（円）
+  takeHomeMonths: 3,  // 予想手取りに使う直近の月数
   dayHours: {},       // 曜日ごとの勤務時間（未設定は workHours）
   allowanceHistory: [], // 手当の履歴 [{year, month, amount}] その年月以降の月額
 };
@@ -285,6 +286,12 @@ const WorkScheduleCalculator = () => {
       }
     }
     let payPartIncome = 0, paySideIncome = 0, payCommuteIncome = 0;
+    // 手取り率の計算用（手取りを入力済みの月: 勤務月ごとの総支給と手取り）
+    const thEntries = [];
+    if (delay > 0) {
+      // 前年分は下のループで追加
+    }
+    monthly.forEach(m => { if (m.takeHomePay !== null && m.total > 0) thEntries.push({ k: year * 12 + m.month, gross: m.total, take: m.takeHomePay }); });
     if (delay === 0) {
       payPartIncome    = totalPartIncome;
       paySideIncome    = totalSideIncome;
@@ -309,14 +316,27 @@ const WorkScheduleCalculator = () => {
         const prevBase    = Math.round(netHours(prevHrs, prevWd, prevAbsent, settings).hours * hourlyWage);
         const prevOTInc   = Math.round(hourlyWage * 1.25 / 6 * (Number(sv.overtimeMinutes) || 0));
         const prevHDInc   = Math.round(hourlyWage * 1.35 * avgHours(settings) * (Number(sv.holidayDays) || 0));
-        payPartIncome    += prevFinal !== null ? prevFinal : prevBase + prevOTInc + prevHDInc;
-        paySideIncome    += (Number(sv.sideIncome) || 0) + getAllowance(settings.allowanceHistory, year - 1, pm);
+        const prevPartAmt = prevFinal !== null ? prevFinal : prevBase + prevOTInc + prevHDInc;
+        payPartIncome    += prevPartAmt;
+        const prevSideAmt = (Number(sv.sideIncome) || 0) + getAllowance(settings.allowanceHistory, year - 1, pm);
+        paySideIncome    += prevSideAmt;
         // 交通費: commuteOverrideがあればそれを、なければ実出勤日数で自動計算
         const prevAutoCommute = Math.round(settings.commuteDistance * 2 * (settings.commuteRate || 20) * prevActualWd);
-        payCommuteIncome += sv.commuteOverride != null ? Number(sv.commuteOverride) : prevAutoCommute;
+        const prevCommuteAmt = sv.commuteOverride != null ? Number(sv.commuteOverride) : prevAutoCommute;
+        payCommuteIncome += prevCommuteAmt;
+        const prevGross = prevPartAmt + prevSideAmt + prevCommuteAmt;
+        if (sv.takeHomePay != null && prevGross > 0) thEntries.push({ k: (year - 1) * 12 + pm, gross: prevGross, take: Number(sv.takeHomePay) });
       }
     }
     const payTotalIncome = payPartIncome + paySideIncome + payCommuteIncome;
+
+    // 直近N か月の手取り率
+    const nRecent = settings.takeHomeMonths || 3;
+    const recent = thEntries.sort((a, b) => b.k - a.k).slice(0, nRecent);
+    const rGross = recent.reduce((a, e) => a + e.gross, 0);
+    const rTake = recent.reduce((a, e) => a + e.take, 0);
+    const takeHomeRatio = rGross > 0 ? rTake / rGross : null;
+    const takeHomeRatioCount = recent.length;
 
     return {
       monthly,
@@ -327,7 +347,7 @@ const WorkScheduleCalculator = () => {
         partIncome: totalPartIncome, sideIncome: totalSideIncome, commuteIncome: totalCommuteIncome, totalIncome,
         payPartIncome, paySideIncome, payCommuteIncome, payTotalIncome,
         average: Math.round(payTotalIncome / 12),
-        totalTakeHome, takeHomeCount,
+        totalTakeHome, takeHomeCount, takeHomeRatio, takeHomeRatioCount,
         delay,
       }
     };
@@ -1139,7 +1159,22 @@ const WorkScheduleCalculator = () => {
           <h2 style={{ fontSize: '16px', fontWeight: '800', color: '#1e1b4b', marginBottom: '2px', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <TrendingUp size={20} color="#6366f1" /> 来年以降の予想年収
           </h2>
-          <p style={{ fontSize: '11px', color: '#9ca3af', marginBottom: '16px' }}>※ 基本勤務＋手当での予想です（残業・調整・交通費は含みません）</p>
+          <p style={{ fontSize: '11px', color: '#9ca3af', marginBottom: '8px' }}>※ 基本勤務＋手当での予想です（残業・調整・交通費は含みません）</p>
+          <div style={{ marginBottom: '12px', padding: '8px 10px', background: '#faf5ff', border: '1px solid #e9d5ff', borderRadius: '8px', fontSize: '11px', color: '#6b7280', lineHeight: 1.6 }}>
+            {calculateSchedule.yearly.takeHomeRatio !== null ? (
+              <>予想手取り＝予想年収 × 手取り率 <b style={{ color: '#7c3aed' }}>{(calculateSchedule.yearly.takeHomeRatio * 100).toFixed(1)}%</b>（手取りを入れた直近{calculateSchedule.yearly.takeHomeRatioCount}か月の平均）</>
+            ) : (
+              <>月カードの「手取り額」を入力すると、予想手取りも表示されます。</>
+            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px' }}>
+              <span>手取り率に使う月数:</span>
+              <select value={settings.takeHomeMonths || 3} onChange={e => setSettings(p => ({ ...p, takeHomeMonths: Number(e.target.value) }))}
+                style={{ padding: '4px 6px', border: '1.5px solid #d1d5db', borderRadius: '6px', fontSize: '14px' }}>
+                {[1,2,3,4,5,6,9,12].map(n => <option key={n} value={n}>直近{n}か月</option>)}
+              </select>
+            </div>
+            <div>※ 住民税は前年の収入で決まるため、収入が変わった年はずれることがあります。目安としてご覧ください。</div>
+          </div>
 
           {/* カードリスト */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -1164,6 +1199,9 @@ const WorkScheduleCalculator = () => {
                   <div style={{ textAlign: 'right' }}>
                     <p style={{ margin: 0, fontSize: '15px', fontWeight: '800', color: accents[i] }}>¥{formatCurrency(income)}</p>
                     <p style={{ margin: 0, fontSize: '10px', color: '#9ca3af' }}>月平均 ¥{formatCurrency(Math.round(income / 12))}</p>
+                    {calculateSchedule.yearly.takeHomeRatio !== null && (
+                      <p style={{ margin: '2px 0 0', fontSize: '11px', color: '#7c3aed', fontWeight: '700' }}>手取り 約¥{formatCurrency(Math.round(income * calculateSchedule.yearly.takeHomeRatio))}<span style={{ fontWeight: '400', color: '#9ca3af' }}>（月 ¥{formatCurrency(Math.round(income * calculateSchedule.yearly.takeHomeRatio / 12))}）</span></p>
+                    )}
                   </div>
                 </div>
               );
@@ -1182,7 +1220,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(<WorkScheduleCalcula
 <script>
 if ('serviceWorker' in navigator) {
   const swCode = `
-    const CACHE = 'work-calc-v11';
+    const CACHE = 'work-calc-v12';
     self.addEventListener('install', e => {
       e.waitUntil(caches.open(CACHE).then(c => c.addAll([
         './', './index.html',
