@@ -971,12 +971,16 @@ const WorkScheduleCalculator = () => {
                         <div style={{ padding: '8px 14px', background: '#f5f3ff', borderTop: '1px solid #ede9fe', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
                             <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: '600' }}>手取り額</span>
-                            <span style={{ fontSize: '10px', color: '#9ca3af' }}>{prevTakeHome === null ? '未入力（集計除外）' : `¥${formatCurrency(prevTakeHome)}`}</span>
                             {(() => {
                               const r = calculateSchedule.yearly.takeHomeRatio;
-                              if (prevTakeHome !== null && prevTotal > 0) return <span style={{ fontSize: '10px', color: '#7c3aed' }}>手取り率 {(prevTakeHome / prevTotal * 100).toFixed(1)}%</span>;
-                              if (prevTakeHome === null && r !== null) return <span style={{ fontSize: '11px', color: '#7c3aed', fontWeight: '700' }}>予想手取り 約¥{formatCurrency(Math.round(prevTotal * r))}<span style={{ fontWeight: '400', color: '#9ca3af' }}>（率{(r * 100).toFixed(1)}%）</span></span>;
-                              return null;
+                              const st = { fontSize: '10px', color: '#9ca3af', whiteSpace: 'nowrap' };
+                              const pred = r !== null ? <span style={{ ...st, color: '#7c3aed', fontWeight: '700' }}>予想 約¥{formatCurrency(Math.round(prevTotal * r))}<span style={{ fontWeight: '400', color: '#9ca3af' }}> 率{(r * 100).toFixed(0)}%</span></span> : null;
+                              return (<>
+                                {pred}
+                                {prevTakeHome !== null
+                                  ? <span style={st}>実績 ¥{formatCurrency(prevTakeHome)}{prevTotal > 0 && <span style={{ color: '#7c3aed' }}> 率{(prevTakeHome / prevTotal * 100).toFixed(0)}%</span>}</span>
+                                  : (r === null && <span style={st}>未入力（集計除外）</span>)}
+                              </>);
                             })()}
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
@@ -1125,12 +1129,16 @@ const WorkScheduleCalculator = () => {
                   <div style={{ padding: '8px 14px', background: '#f5f3ff', borderTop: '1px solid #ede9fe', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
                       <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: '600' }}>手取り額</span>
-                      <span style={{ fontSize: '10px', color: '#9ca3af' }}>{data.takeHomePay === null ? '未入力（集計除外）' : `¥${formatCurrency(data.takeHomePay)}`}</span>
                       {(() => {
                         const r = calculateSchedule.yearly.takeHomeRatio;
-                        if (data.takeHomePay !== null && data.total > 0) return <span style={{ fontSize: '10px', color: '#7c3aed' }}>手取り率 {(data.takeHomePay / data.total * 100).toFixed(1)}%</span>;
-                        if (data.takeHomePay === null && r !== null) return <span style={{ fontSize: '11px', color: '#7c3aed', fontWeight: '700' }}>予想手取り 約¥{formatCurrency(Math.round(data.total * r))}<span style={{ fontWeight: '400', color: '#9ca3af' }}>（率{(r * 100).toFixed(1)}%）</span></span>;
-                        return null;
+                        const st = { fontSize: '10px', color: '#9ca3af', whiteSpace: 'nowrap' };
+                        const pred = r !== null ? <span style={{ ...st, color: '#7c3aed', fontWeight: '700' }}>予想 約¥{formatCurrency(Math.round(data.total * r))}<span style={{ fontWeight: '400', color: '#9ca3af' }}> 率{(r * 100).toFixed(0)}%</span></span> : null;
+                        return (<>
+                          {pred}
+                          {data.takeHomePay !== null
+                            ? <span style={st}>実績 ¥{formatCurrency(data.takeHomePay)}{data.total > 0 && <span style={{ color: '#7c3aed' }}> 率{(data.takeHomePay / data.total * 100).toFixed(0)}%</span>}</span>
+                            : (r === null && <span style={st}>未入力（集計除外）</span>)}
+                        </>);
                       })()}
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
@@ -1232,7 +1240,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(<WorkScheduleCalcula
 <script>
 if ('serviceWorker' in navigator) {
   const swCode = `
-    const CACHE = 'work-calc-v13';
+    const CACHE = 'work-calc-v14';
     self.addEventListener('install', e => {
       e.waitUntil(caches.open(CACHE).then(c => c.addAll([
         './', './index.html',
