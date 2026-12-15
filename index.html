@@ -54,6 +54,7 @@ const DEFAULT_SETTINGS = {
   commuteRate: 20,    // 1kmあたりの単価（円）
   takeHomeMonths: 3,  // 予想手取りに使う直近の月数
   dayHours: {},       // 曜日ごとの勤務時間（未設定は workHours）
+  deduct: { resident: 0, residentYear: 2026, health: 0, pension: 0, insYear: 2026, insMonth: 4, empRate: 0.5, incomeTax: '' },
   termsHistory: [],   // 途中変更の履歴 [{year, month, hourlyWage, workHours, dayHours}]
   allowanceHistory: [], // 手当の履歴 [{year, month, amount}] その年月以降の月額
 };
@@ -71,6 +72,29 @@ const avgHours = (cfg) => {
 const netHours = (hrs, wd, absent, cfg) => {
   const avg = wd > 0 ? hrs / wd : avgHours(cfg);
   return { hours: Math.max(0, hrs - absent * avg), absentHours: absent * avg };
+};
+
+// 控除を入れてある場合の手取り計算。期限切れは null（＝手取り率で予想）
+// 支払月 (y, m) に有効な項目だけ使う。住民税は6月〜翌5月、保険料は適用開始から12か月。
+const takeHomeCalc = (gross, d, y, m) => {
+  if (!d) return null;
+  const k = y * 12 + m;
+  let resident = 0, ins = 0, any = false;
+  if (Number(d.resident) > 0 && d.residentYear) {
+    const st = Number(d.residentYear) * 12 + 6;
+    if (k >= st && k <= st + 11) { resident = Number(d.resident); any = true; }
+  }
+  if ((Number(d.health) > 0 || Number(d.pension) > 0) && d.insYear && d.insMonth) {
+    const st = Number(d.insYear) * 12 + Number(d.insMonth);
+    if (k >= st && k <= st + 11) { ins = (Number(d.health) || 0) + (Number(d.pension) || 0); any = true; }
+  }
+  if (!any) return null;
+  const emp = Math.round(gross * (d.empRate === undefined || d.empRate === '' ? 0.5 : Number(d.empRate)) / 100);
+  const base = gross - ins - emp;
+  // 所得税: 入力があればそれ、なければ源泉徴収（甲欄・扶養なし）の目安
+  const hasTax = d.incomeTax !== '' && d.incomeTax !== null && d.incomeTax !== undefined;
+  const tax = hasTax ? Number(d.incomeTax) : (base < 88000 ? 0 : Math.round((base - 88000) * 0.05105 + 130));
+  return Math.max(0, gross - ins - emp - tax - resident);
 };
 
 // 指定月に適用される勤務条件（時給・勤務時間）。履歴がなければ基本設定
@@ -123,6 +147,17 @@ const StepInput = ({ value, onChange, borderColor }) => (
       placeholder="0" />
     <button onClick={() => onChange(value + 1)}
       style={{ width: '24px', height: '24px', background: '#dcfce7', border: 'none', borderRadius: '5px', color: '#16a34a', fontWeight: '800', cursor: 'pointer', fontSize: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>+</button>
+  </div>
+);
+
+const Collapse = ({ title, badge, open, onToggle, children }) => (
+  <div style={{ marginBottom: '14px', border: '1.5px solid #e0e7ff', borderRadius: '10px', background: 'white' }}>
+    <button type="button" onClick={onToggle}
+      style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '12px', border: 'none', background: open ? '#eef2ff' : 'white', borderRadius: '10px', cursor: 'pointer', textAlign: 'left' }}>
+      <span style={{ fontSize: '13px', fontWeight: '700', color: '#1e1b4b' }}>{title}{badge ? <span style={{ marginLeft: '6px', fontSize: '11px', color: '#6366f1', fontWeight: '600' }}>{badge}</span> : null}</span>
+      <span style={{ fontSize: '12px', color: '#6366f1', flexShrink: 0 }}>{open ? '▲ 閉じる' : '▼ 開く'}</span>
+    </button>
+    {open && <div style={{ padding: '4px 12px 12px' }}>{children}</div>}
   </div>
 );
 
@@ -373,6 +408,18 @@ const WorkScheduleCalculator = () => {
     };
   }, [year, monthlyData, settings]);
 
+  // 予想手取り: 控除が入っていて期限内ならそれで、なければ手取り率で
+  const predictTake = (gross, wy, wm) => {
+    const delay = settings.paymentDelay || 0;
+    let m = wm + delay, y = wy;
+    while (m > 12) { m -= 12; y++; }
+    const c = takeHomeCalc(gross, settings.deduct, y, m);
+    if (c !== null) return { amount: c, detailed: true };
+    const r = calculateSchedule.yearly.takeHomeRatio;
+    if (r !== null) return { amount: Math.round(gross * r), detailed: false, ratio: r };
+    return null;
+  };
+
   const calculateFutureIncome = (targetYear) => {
     const delay = settings.paymentDelay || 0;
     const getWd = (ty, month) => {
@@ -389,10 +436,14 @@ const WorkScheduleCalculator = () => {
     };
     let total = 0;
     let allowance = 0;
+    let take = 0, takeOk = true;
     const addMonth = (y, m) => {
       const r = getWd(y, m);
+      const al = getAllowance(settings.allowanceHistory, y, m);
       total += r;
-      allowance += getAllowance(settings.allowanceHistory, y, m);
+      allowance += al;
+      const pt = predictTake(r + al, y, m);
+      if (pt === null) takeOk = false; else take += pt.amount;
     };
     if (delay === 0) {
       for (let m = 1; m <= 12; m++) addMonth(targetYear, m);
@@ -401,12 +452,12 @@ const WorkScheduleCalculator = () => {
       for (let m = 13 - delay; m <= 12; m++) addMonth(targetYear - 1, m);
       for (let m = 1; m <= 12 - delay; m++) addMonth(targetYear, m);
     }
-    return total + allowance;
+    return { income: total + allowance, take: takeOk ? take : null };
   };
 
   const futureYears = [1, 2, 3, 4, 5].map(offset => ({
     y: year + offset,
-    income: calculateFutureIncome(year + offset),
+    ...calculateFutureIncome(year + offset),
   }));
   const formatCurrency = (num) => num.toLocaleString('ja-JP');
 
@@ -427,13 +478,13 @@ const WorkScheduleCalculator = () => {
   };
 
   const openSettings = () => {
-    setSettingsDraft({ ...settings, _showDayHours: Object.keys(settings.dayHours || {}).length > 0 });
+    setSettingsDraft({ ...settings, deduct: { ...DEFAULT_SETTINGS.deduct, ...(settings.deduct || {}) }, _showDayHours: Object.keys(settings.dayHours || {}).length > 0, _openTerms: false, _openDeduct: false, _openAllow: false });
     setShowSettings(true);
   };
 
   const applySettings = () => {
     if (settingsDraft.workDays.length === 0) return;
-    const { _showDayHours, ...clean } = settingsDraft;
+    const { _showDayHours, _openTerms, _openDeduct, _openAllow, ...clean } = settingsDraft;
     clean.termsHistory = (clean.termsHistory || []).map(({ _open, ...t }) => t);
     setSettings(clean);
     setShowSettings(false);
@@ -664,9 +715,22 @@ const WorkScheduleCalculator = () => {
                 )}
               </div>
 
+              {(() => {
+                const allOpen = !!(settingsDraft._openTerms && settingsDraft._openAllow && settingsDraft._openDeduct);
+                return (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '8px' }}>
+                    <button type="button"
+                      onClick={() => setSettingsDraft(p => ({ ...p, _openTerms: !allOpen, _openAllow: !allOpen, _openDeduct: !allOpen }))}
+                      style={{ border: '1.5px solid #6366f1', background: 'white', color: '#6366f1', fontWeight: '700', fontSize: '12px', borderRadius: '8px', padding: '6px 12px', cursor: 'pointer' }}>
+                      {allOpen ? 'すべて閉じる' : 'すべて開く'}
+                    </button>
+                  </div>
+                );
+              })()}
+
               {/* 時給・勤務時間の途中変更 */}
-              <div style={{ marginBottom: '22px' }}>
-                <p style={{ margin: '0 0 4px', fontSize: '13px', fontWeight: '700', color: '#1e1b4b' }}>時給・勤務時間の途中変更（履歴）</p>
+              <Collapse title="時給・勤務時間の途中変更（履歴）" badge={(settingsDraft.termsHistory || []).length ? `${settingsDraft.termsHistory.length}件` : ''}
+                open={!!settingsDraft._openTerms} onToggle={() => setSettingsDraft(p => ({ ...p, _openTerms: !p._openTerms }))}>
                 <p style={{ margin: '0 0 8px', fontSize: '11px', color: '#6b7280', lineHeight: 1.5 }}>上の時給・勤務時間・曜日別時間が「いちばん最初の条件」です。変わったときだけ「何月勤務分から」を1行足すと、その月から新しい条件で計算し、過去の月は変わりません。行を足すと今の条件がコピーされるので、変わるところだけ直してください。</p>
                 {(settingsDraft.termsHistory || []).map((h, i) => {
                   const upd = (k, v) => setSettingsDraft(p => ({ ...p, termsHistory: p.termsHistory.map((x, j) => j === i ? { ...x, [k]: v } : x) }));
@@ -713,11 +777,63 @@ const WorkScheduleCalculator = () => {
                   );
                 })}
                 <button type="button" onClick={() => setSettingsDraft(p => ({ ...p, termsHistory: [...(p.termsHistory || []), { year, month: 1, hourlyWage: p.hourlyWage, workHours: p.workHours, dayHours: { ...(p.dayHours || {}) } }] }))} style={{ padding: '8px 14px', border: '1.5px dashed #6366f1', borderRadius: '8px', background: 'white', color: '#6366f1', fontWeight: '700', fontSize: '13px', cursor: 'pointer' }}>＋ 途中変更を追加</button>
-              </div>
+              </Collapse>
+
+              {/* 手取りを詳しく計算 */}
+              <Collapse title="手取りを詳しく計算（任意）" badge={(Number(settingsDraft.deduct?.resident) > 0 || Number(settingsDraft.deduct?.health) > 0 || Number(settingsDraft.deduct?.pension) > 0) ? '入力あり' : ''}
+                open={!!settingsDraft._openDeduct} onToggle={() => setSettingsDraft(p => ({ ...p, _openDeduct: !p._openDeduct }))}>
+                {(() => {
+                  const d = settingsDraft.deduct || {};
+                  const upd = (k, v) => setSettingsDraft(p => ({ ...p, deduct: { ...(p.deduct || {}), [k]: v } }));
+                  const num = (v) => v === '' ? '' : Number(v);
+                  const inp = { padding: '8px 4px', border: '1.5px solid #d1d5db', borderRadius: '8px', fontSize: '16px', textAlign: 'center' };
+                  const lab = { fontSize: '12px', color: '#6b7280' };
+                  const row = { display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', marginBottom: '8px' };
+                  return (
+                    <div>
+                      <p style={{ margin: '0 0 10px', fontSize: '11px', color: '#6b7280', lineHeight: 1.5 }}>給与明細を見て、月額を入れておくと、予想手取りを「手取り率」ではなく控除から計算します。空欄、または期限が切れたものは、自動で手取り率の予想に戻ります。</p>
+                      <div style={row}>
+                        <span style={lab}>住民税 月額 ¥</span>
+                        <input type="number" value={d.resident || ''} placeholder="0" onChange={e => upd('resident', num(e.target.value))} style={{ ...inp, width: '80px' }} />
+                        <input type="number" value={d.residentYear || ''} onChange={e => upd('residentYear', num(e.target.value))} style={{ ...inp, width: '64px' }} />
+                        <span style={lab}>年6月〜翌年5月分</span>
+                      </div>
+                      <div style={row}>
+                        <span style={lab}>健康保険 月額 ¥</span>
+                        <input type="number" value={d.health || ''} placeholder="0" onChange={e => upd('health', num(e.target.value))} style={{ ...inp, width: '80px' }} />
+                      </div>
+                      <div style={row}>
+                        <span style={lab}>厚生年金 月額 ¥</span>
+                        <input type="number" value={d.pension || ''} placeholder="0" onChange={e => upd('pension', num(e.target.value))} style={{ ...inp, width: '80px' }} />
+                      </div>
+                      <div style={row}>
+                        <span style={lab}>保険料の適用開始</span>
+                        <input type="number" value={d.insYear || ''} onChange={e => upd('insYear', num(e.target.value))} style={{ ...inp, width: '64px' }} />
+                        <span style={lab}>年</span>
+                        <select value={d.insMonth || 4} onChange={e => upd('insMonth', Number(e.target.value))} style={inp}>
+                          {[1,2,3,4,5,6,7,8,9,10,11,12].map(m => <option key={m} value={m}>{m}</option>)}
+                        </select>
+                        <span style={lab}>月の給料から12か月</span>
+                      </div>
+                      <div style={row}>
+                        <span style={lab}>雇用保険料率</span>
+                        <input type="number" step="0.01" value={d.empRate === undefined ? 0.5 : d.empRate} onChange={e => upd('empRate', num(e.target.value))} style={{ ...inp, width: '64px' }} />
+                        <span style={lab}>%（給与から自動計算）</span>
+                      </div>
+                      <div style={row}>
+                        <span style={lab}>所得税 月額 ¥</span>
+                        <input type="number" value={d.incomeTax === undefined || d.incomeTax === null ? '' : d.incomeTax} placeholder="自動" onChange={e => upd('incomeTax', num(e.target.value))} style={{ ...inp, width: '80px' }} />
+                        <span style={lab}>空欄＝源泉徴収の目安で自動</span>
+                      </div>
+                      <p style={{ margin: 0, fontSize: '11px', color: '#9ca3af', lineHeight: 1.5 }}>※ 住民税は6月の給料から変わるので、6月の明細を見て入れ直してください。保険料の見直しがあったときも入れ直してください。所得税は年末調整で戻る分は含みません。目安としてご利用ください。</p>
+                    </div>
+                  );
+                })()}
+              </Collapse>
 
               {/* 手当の設定 */}
-              <div style={{ marginBottom: '22px' }}>
-                <p style={{ margin: '0 0 4px', fontSize: '13px', fontWeight: '700', color: '#1e1b4b' }}>手当（月額・履歴）</p>
+              <Collapse title="手当（月額・履歴）" badge={(settingsDraft.allowanceHistory || []).length ? `${settingsDraft.allowanceHistory.length}件` : ''}
+                open={!!settingsDraft._openAllow} onToggle={() => setSettingsDraft(p => ({ ...p, _openAllow: !p._openAllow }))}>
                 <p style={{ margin: '0 0 8px', fontSize: '11px', color: '#6b7280', lineHeight: 1.5 }}>「何年何月から月いくら」で登録します。月は【勤務月】で指定します（支払月ではありません）。各月はその月に当てはまる金額が自動で「その他収入」に加わります。金額が変わったら1行足すだけで、過去の月は変わりません。</p>
                 {(settingsDraft.allowanceHistory || []).map((h, i) => {
                   const upd = (k, v) => setSettingsDraft(p => ({ ...p, allowanceHistory: p.allowanceHistory.map((x, j) => j === i ? { ...x, [k]: v } : x) }));
@@ -748,7 +864,7 @@ const WorkScheduleCalculator = () => {
                   );
                 })}
                 <button type="button" onClick={() => setSettingsDraft(p => ({ ...p, allowanceHistory: [...(p.allowanceHistory || []), { year, month: 1, amount: 0, endYear: '', endMonth: '' }] }))} style={{ padding: '8px 14px', border: '1.5px dashed #6366f1', borderRadius: '8px', background: 'white', color: '#6366f1', fontWeight: '700', fontSize: '13px', cursor: 'pointer' }}>＋ 手当を追加</button>
-              </div>
+              </Collapse>
 
               {/* 休日扱いの設定 */}
               <div style={{ marginBottom: '22px' }}>
@@ -1046,14 +1162,14 @@ const WorkScheduleCalculator = () => {
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
                             <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: '600' }}>手取り額</span>
                             {(() => {
-                              const r = calculateSchedule.yearly.takeHomeRatio;
                               const st = { fontSize: '10px', color: '#9ca3af', whiteSpace: 'nowrap' };
-                              const pred = r !== null ? <span style={{ ...st, color: '#7c3aed', fontWeight: '700' }}>予想 約¥{formatCurrency(Math.round(prevTotal * r))}<span style={{ fontWeight: '400', color: '#9ca3af' }}> 率{(r * 100).toFixed(0)}%</span></span> : null;
+                              const pt = predictTake(prevTotal, prevYear, pm);
+                              const pred = pt ? <span style={{ ...st, color: '#7c3aed', fontWeight: '700' }}>予想 約¥{formatCurrency(pt.amount)}<span style={{ fontWeight: '400', color: '#9ca3af' }}> {pt.detailed ? '控除計算' : `率${(pt.ratio * 100).toFixed(0)}%`}</span></span> : null;
                               return (<>
                                 {pred}
                                 {prevTakeHome !== null
                                   ? <span style={st}>実績 ¥{formatCurrency(prevTakeHome)}{prevTotal > 0 && <span style={{ color: '#7c3aed' }}> 率{(prevTakeHome / prevTotal * 100).toFixed(0)}%</span>}</span>
-                                  : (r === null && <span style={st}>未入力（集計除外）</span>)}
+                                  : (pt === null && <span style={st}>未入力（集計除外）</span>)}
                               </>);
                             })()}
                           </div>
@@ -1204,14 +1320,14 @@ const WorkScheduleCalculator = () => {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
                       <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: '600' }}>手取り額</span>
                       {(() => {
-                        const r = calculateSchedule.yearly.takeHomeRatio;
                         const st = { fontSize: '10px', color: '#9ca3af', whiteSpace: 'nowrap' };
-                        const pred = r !== null ? <span style={{ ...st, color: '#7c3aed', fontWeight: '700' }}>予想 約¥{formatCurrency(Math.round(data.total * r))}<span style={{ fontWeight: '400', color: '#9ca3af' }}> 率{(r * 100).toFixed(0)}%</span></span> : null;
+                        const pt = predictTake(data.total, year, data.month);
+                        const pred = pt ? <span style={{ ...st, color: '#7c3aed', fontWeight: '700' }}>予想 約¥{formatCurrency(pt.amount)}<span style={{ fontWeight: '400', color: '#9ca3af' }}> {pt.detailed ? '控除計算' : `率${(pt.ratio * 100).toFixed(0)}%`}</span></span> : null;
                         return (<>
                           {pred}
                           {data.takeHomePay !== null
                             ? <span style={st}>実績 ¥{formatCurrency(data.takeHomePay)}{data.total > 0 && <span style={{ color: '#7c3aed' }}> 率{(data.takeHomePay / data.total * 100).toFixed(0)}%</span>}</span>
-                            : (r === null && <span style={st}>未入力（集計除外）</span>)}
+                            : (pt === null && <span style={st}>未入力（集計除外）</span>)}
                         </>);
                       })()}
                     </div>
@@ -1272,7 +1388,7 @@ const WorkScheduleCalculator = () => {
 
           {/* カードリスト */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {futureYears.map(({ y, income }, i) => {
+            {futureYears.map(({ y, income, take }, i) => {
               const labels = ['来年', '再来年', '3年後', '4年後', '5年後'];
               const accents = ['#6366f1', '#7c3aed', '#2563eb', '#0891b2', '#059669'];
               const bgs = ['#f5f3ff', '#f0f4ff', '#eff6ff', '#ecfeff', '#f0fdf4'];
@@ -1293,8 +1409,8 @@ const WorkScheduleCalculator = () => {
                   <div style={{ textAlign: 'right' }}>
                     <p style={{ margin: 0, fontSize: '15px', fontWeight: '800', color: accents[i] }}>¥{formatCurrency(income)}</p>
                     <p style={{ margin: 0, fontSize: '10px', color: '#9ca3af' }}>月平均 ¥{formatCurrency(Math.round(income / 12))}</p>
-                    {calculateSchedule.yearly.takeHomeRatio !== null && (
-                      <p style={{ margin: '2px 0 0', fontSize: '11px', color: '#7c3aed', fontWeight: '700' }}>手取り 約¥{formatCurrency(Math.round(income * calculateSchedule.yearly.takeHomeRatio))}<span style={{ fontWeight: '400', color: '#9ca3af' }}>（月 ¥{formatCurrency(Math.round(income * calculateSchedule.yearly.takeHomeRatio / 12))}）</span></p>
+                    {take !== null && (
+                      <p style={{ margin: '2px 0 0', fontSize: '11px', color: '#7c3aed', fontWeight: '700' }}>手取り 約¥{formatCurrency(take)}<span style={{ fontWeight: '400', color: '#9ca3af' }}>（月 ¥{formatCurrency(Math.round(take / 12))}）</span></p>
                     )}
                   </div>
                 </div>
@@ -1314,7 +1430,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(<WorkScheduleCalcula
 <script>
 if ('serviceWorker' in navigator) {
   const swCode = `
-    const CACHE = 'work-calc-v16';
+    const CACHE = 'work-calc-v17';
     self.addEventListener('install', e => {
       e.waitUntil(caches.open(CACHE).then(c => c.addAll([
         './', './index.html',
