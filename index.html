@@ -52,7 +52,23 @@ const DEFAULT_SETTINGS = {
   paymentDelay: 1,
   commuteDistance: 0, // 片道距離（km）
   commuteRate: 20,    // 1kmあたりの単価（円）
+  dayHours: {},       // 曜日ごとの勤務時間（未設定は workHours）
   allowanceHistory: [], // 手当の履歴 [{year, month, amount}] その年月以降の月額
+};
+
+// 曜日ごとの勤務時間（未設定の曜日は共通の勤務時間）
+const getDayHours = (cfg, dow) => {
+  const v = cfg.dayHours && cfg.dayHours[dow];
+  return v !== undefined && v !== null && v !== '' ? Number(v) : Number(cfg.workHours);
+};
+const avgHours = (cfg) => {
+  if (!cfg.workDays.length) return Number(cfg.workHours);
+  return cfg.workDays.reduce((a, d) => a + getDayHours(cfg, d), 0) / cfg.workDays.length;
+};
+// 欠勤を差し引いた勤務時間（欠勤1日 = その月の平均勤務時間）
+const netHours = (hrs, wd, absent, cfg) => {
+  const avg = wd > 0 ? hrs / wd : avgHours(cfg);
+  return { hours: Math.max(0, hrs - absent * avg), absentHours: absent * avg };
 };
 
 // 指定月に適用される手当額（開始年月が最も新しい履歴を採用）
@@ -200,7 +216,7 @@ const WorkScheduleCalculator = () => {
 
     for (let month = 0; month < 12; month++) {
       const lastDay = new Date(year, month + 1, 0);
-      let workDays = 0, holidayCount = 0;
+      let workDays = 0, holidayCount = 0, hoursSum = 0;
       totalDays += lastDay.getDate();
 
       for (let day = 1; day <= lastDay.getDate(); day++) {
@@ -209,7 +225,7 @@ const WorkScheduleCalculator = () => {
         const dateStr = date.toDateString();
         const isNationalHoliday = holidays.some(h => h.toDateString() === dateStr) || yearEndHolidays.some(h => h.toDateString() === dateStr);
         if (isNationalHoliday && ![0, 6].includes(dow) && settings.workDays.includes(dow)) holidayCount++;
-        if (!isHoliday(date, holidays, yearEndHolidays, settings)) workDays++;
+        if (!isHoliday(date, holidays, yearEndHolidays, settings)) { workDays++; hoursSum += getDayHours(settings, dow); }
       }
 
       totalWorkDays += workDays;
@@ -229,10 +245,11 @@ const WorkScheduleCalculator = () => {
       const takeHomePay    = saved.takeHomePay !== undefined && saved.takeHomePay !== null ? Number(saved.takeHomePay) : null;
 
       const actualWorkDays  = Math.max(0, workDays - absentDays);
-      const baseIncome      = actualWorkDays * workHours * hourlyWage;
-      const absentDeduct    = absentDays * workHours * hourlyWage;
+      const nh              = netHours(hoursSum, workDays, absentDays, settings);
+      const baseIncome      = Math.round(nh.hours * hourlyWage);
+      const absentDeduct    = Math.round(nh.absentHours * hourlyWage);
       const overtimeIncome  = Math.round(hourlyWage * 1.25 / 6 * overtimeMinutes);
-      const holidayIncome   = Math.round(hourlyWage * 1.35 * workHours * holidayDays);
+      const holidayIncome   = Math.round(hourlyWage * 1.35 * avgHours(settings) * holidayDays);
       const autoCommute     = Math.round(settings.commuteDistance * 2 * (settings.commuteRate || 20) * actualWorkDays);
       const commuteIncome   = commuteOverride !== null ? commuteOverride : autoCommute;
       const calculated      = baseIncome + overtimeIncome + holidayIncome;
@@ -277,17 +294,18 @@ const WorkScheduleCalculator = () => {
         const prevHolidays = getJapaneseHolidays(year - 1);
         const prevYeh = getYearEndHolidays(year - 1, settings);
         const lastDay = new Date(year - 1, pm, 0);
-        let prevWd = 0;
+        let prevWd = 0, prevHrs = 0;
         for (let d = 1; d <= lastDay.getDate(); d++) {
-          if (!isHoliday(new Date(year - 1, pm - 1, d), prevHolidays, prevYeh, settings)) prevWd++;
+          const pdt = new Date(year - 1, pm - 1, d);
+          if (!isHoliday(pdt, prevHolidays, prevYeh, settings)) { prevWd++; prevHrs += getDayHours(settings, pdt.getDay()); }
         }
         const sv = prevYearData[pm] || {};
         const prevAbsent  = Number(sv.absentDays) || 0;
         const prevActualWd = Math.max(0, prevWd - prevAbsent);
         const prevFinal   = sv.finalAmount != null ? Number(sv.finalAmount) : null;
-        const prevBase    = prevActualWd * workHours * hourlyWage;
+        const prevBase    = Math.round(netHours(prevHrs, prevWd, prevAbsent, settings).hours * hourlyWage);
         const prevOTInc   = Math.round(hourlyWage * 1.25 / 6 * (Number(sv.overtimeMinutes) || 0));
-        const prevHDInc   = Math.round(hourlyWage * 1.35 * workHours * (Number(sv.holidayDays) || 0));
+        const prevHDInc   = Math.round(hourlyWage * 1.35 * avgHours(settings) * (Number(sv.holidayDays) || 0));
         payPartIncome    += prevFinal !== null ? prevFinal : prevBase + prevOTInc + prevHDInc;
         paySideIncome    += (Number(sv.sideIncome) || 0) + getAllowance(settings.allowanceHistory, year - 1, pm);
         // 交通費: commuteOverrideがあればそれを、なければ実出勤日数で自動計算
@@ -318,16 +336,18 @@ const WorkScheduleCalculator = () => {
       const h = getJapaneseHolidays(ty);
       const ye = getYearEndHolidays(ty, settings);
       const last = new Date(ty, month, 0);
-      let wd = 0;
+      let hrs = 0;
       for (let d = 1; d <= last.getDate(); d++) {
-        if (!isHoliday(new Date(ty, month - 1, d), h, ye, settings)) wd++;
+        const dt = new Date(ty, month - 1, d);
+        if (!isHoliday(dt, h, ye, settings)) hrs += getDayHours(settings, dt.getDay());
       }
-      return wd;
+      return hrs;
     };
     let total = 0;
     let allowance = 0;
     const addMonth = (y, m) => {
-      total += getWd(y, m);
+      const r = getWd(y, m);
+      total += r;
       allowance += getAllowance(settings.allowanceHistory, y, m);
     };
     if (delay === 0) {
@@ -337,7 +357,7 @@ const WorkScheduleCalculator = () => {
       for (let m = 13 - delay; m <= 12; m++) addMonth(targetYear - 1, m);
       for (let m = 1; m <= 12 - delay; m++) addMonth(targetYear, m);
     }
-    return total * settings.workHours * settings.hourlyWage + allowance;
+    return total * settings.hourlyWage + allowance;
   };
 
   const futureYears = [1, 2, 3, 4, 5].map(offset => ({
@@ -363,13 +383,14 @@ const WorkScheduleCalculator = () => {
   };
 
   const openSettings = () => {
-    setSettingsDraft({ ...settings });
+    setSettingsDraft({ ...settings, _showDayHours: Object.keys(settings.dayHours || {}).length > 0 });
     setShowSettings(true);
   };
 
   const applySettings = () => {
     if (settingsDraft.workDays.length === 0) return;
-    setSettings(settingsDraft);
+    const { _showDayHours, ...clean } = settingsDraft;
+    setSettings(clean);
     setShowSettings(false);
   };
 
@@ -436,7 +457,7 @@ const WorkScheduleCalculator = () => {
                 パート勤務 収入計算ツール
               </h1>
               <p style={{ color: '#6b7280', marginTop: '6px', fontSize: '13px' }}>
-                勤務日: {workDayLabel}　／　{settings.workHours}時間／日　／　時給¥{formatCurrency(settings.hourlyWage)}
+                勤務日: {workDayLabel}　／　{settings.workDays.some(d => getDayHours(settings, d) !== Number(settings.workHours)) ? '曜日別時間' : settings.workHours + '時間／日'}　／　時給¥{formatCurrency(settings.hourlyWage)}
                 {settings.includeYearEnd && <span>　／　年末年始: 12/{settings.yearEndStart}〜1/{settings.yearStartEnd}</span>}
               </p>
             </div>
@@ -494,6 +515,34 @@ const WorkScheduleCalculator = () => {
                   style={{ padding: '10px 14px', border: '1.5px solid #d1d5db', borderRadius: '8px', fontSize: '16px', width: '100px', fontWeight: '700' }}
                   min="0.5" max="24" step="0.5"
                 />
+                <div style={{ marginTop: '10px' }}>
+                  <button type="button" onClick={() => setSettingsDraft(p => ({ ...p, _showDayHours: !p._showDayHours }))}
+                    style={{ border: 'none', background: 'none', color: '#6366f1', fontWeight: '700', fontSize: '12px', cursor: 'pointer', padding: 0 }}>
+                    {settingsDraft._showDayHours ? '▲ 曜日ごとの時間を閉じる' : '▼ 曜日ごとに時間を変える（任意）'}
+                  </button>
+                  {settingsDraft._showDayHours && (
+                    <div style={{ marginTop: '8px', padding: '10px', background: '#f8f9ff', borderRadius: '8px', border: '1px solid #e0e7ff' }}>
+                      <p style={{ margin: '0 0 8px', fontSize: '11px', color: '#6b7280' }}>空欄の曜日は上の共通の時間になります。勤務曜日に選んだ曜日だけ使われます。</p>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                        {settingsDraft.workDays.map(d => (
+                          <div key={d} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <span style={{ fontSize: '13px', fontWeight: '700', color: '#374151' }}>{DAY_LABELS[d]}</span>
+                            <input type="number" min="0" max="24" step="0.5"
+                              value={settingsDraft.dayHours && settingsDraft.dayHours[d] !== undefined ? settingsDraft.dayHours[d] : ''}
+                              placeholder={String(settingsDraft.workHours)}
+                              onChange={e => setSettingsDraft(p => {
+                                const dh = { ...(p.dayHours || {}) };
+                                if (e.target.value === '') delete dh[d]; else dh[d] = Number(e.target.value);
+                                return { ...p, dayHours: dh };
+                              })}
+                              style={{ width: '60px', padding: '8px 4px', border: '1.5px solid #d1d5db', borderRadius: '8px', fontSize: '16px', textAlign: 'center' }} />
+                            <span style={{ fontSize: '11px', color: '#9ca3af' }}>h</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* 勤務曜日 */}
@@ -756,9 +805,10 @@ const WorkScheduleCalculator = () => {
                 const prevHolidays = getJapaneseHolidays(prevYear);
                 const prevYeh = getYearEndHolidays(prevYear, settings);
                 const lastDay = new Date(prevYear, pm, 0);
-                let prevWd = 0;
+                let prevWd = 0, prevHrs = 0;
                 for (let d = 1; d <= lastDay.getDate(); d++) {
-                  if (!isHoliday(new Date(prevYear, pm - 1, d), prevHolidays, prevYeh, settings)) prevWd++;
+                  const pdt = new Date(prevYear, pm - 1, d);
+                  if (!isHoliday(pdt, prevHolidays, prevYeh, settings)) { prevWd++; prevHrs += getDayHours(settings, pdt.getDay()); }
                 }
                 const sv = (allYearsData[prevYear] || {})[pm] || {};
                 const prevOT       = Number(sv.overtimeMinutes) || 0;
@@ -769,10 +819,11 @@ const WorkScheduleCalculator = () => {
                 const prevAllowance = getAllowance(settings.allowanceHistory, prevYear, pm);
                 const prevSide     = (Number(sv.sideIncome) || 0) + prevAllowance;
                 const prevCO       = sv.commuteOverride != null ? Number(sv.commuteOverride) : null;
-                const prevBase     = prevActualWd * settings.workHours * settings.hourlyWage;
-                const prevAbsentDeduct = prevAbsent * settings.workHours * settings.hourlyWage;
+                const prevNh       = netHours(prevHrs, prevWd, prevAbsent, settings);
+                const prevBase     = Math.round(prevNh.hours * settings.hourlyWage);
+                const prevAbsentDeduct = Math.round(prevNh.absentHours * settings.hourlyWage);
                 const prevOTInc    = Math.round(settings.hourlyWage * 1.25 / 6 * prevOT);
-                const prevHDInc   = Math.round(settings.hourlyWage * 1.35 * settings.workHours * prevHD);
+                const prevHDInc   = Math.round(settings.hourlyWage * 1.35 * avgHours(settings) * prevHD);
                 const prevCalc    = prevBase + prevOTInc + prevHDInc;
                 const prevPart    = prevFinal !== null ? prevFinal : prevCalc;
                 const prevAutoC    = Math.round(settings.commuteDistance * 2 * (settings.commuteRate || 20) * prevActualWd);
@@ -1072,7 +1123,7 @@ const WorkScheduleCalculator = () => {
           <h2 style={{ fontSize: '16px', fontWeight: '800', color: '#1e1b4b', marginBottom: '2px', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <TrendingUp size={20} color="#6366f1" /> 来年以降の予想年収
           </h2>
-          <p style={{ fontSize: '11px', color: '#9ca3af', marginBottom: '16px' }}>※ 基本勤務＋設定した手当での予想です（残業・調整・交通費は含みません）</p>
+          <p style={{ fontSize: '11px', color: '#9ca3af', marginBottom: '16px' }}>※ 基本勤務＋手当での予想です（残業・調整・交通費は含みません）</p>
 
           {/* カードリスト */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -1115,7 +1166,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(<WorkScheduleCalcula
 <script>
 if ('serviceWorker' in navigator) {
   const swCode = `
-    const CACHE = 'work-calc-v8';
+    const CACHE = 'work-calc-v9';
     self.addEventListener('install', e => {
       e.waitUntil(caches.open(CACHE).then(c => c.addAll([
         './', './index.html',
