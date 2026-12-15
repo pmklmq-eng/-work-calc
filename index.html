@@ -52,6 +52,17 @@ const DEFAULT_SETTINGS = {
   paymentDelay: 1,
   commuteDistance: 0, // 片道距離（km）
   commuteRate: 20,    // 1kmあたりの単価（円）
+  allowanceHistory: [], // 手当の履歴 [{year, month, amount}] その年月以降の月額
+};
+
+// 指定月に適用される手当額（開始年月が最も新しい履歴を採用）
+const getAllowance = (history, y, m) => {
+  let best = null;
+  (history || []).forEach(h => {
+    const k = Number(h.year) * 12 + Number(h.month);
+    if (k <= y * 12 + m && (best === null || k >= best.k)) best = { k, amount: Number(h.amount) || 0 };
+  });
+  return best ? best.amount : 0;
 };
 
 const DAY_LABELS = ['日', '月', '火', '水', '木', '金', '土'];
@@ -210,7 +221,9 @@ const WorkScheduleCalculator = () => {
       const holidayDays      = Number(saved.holidayDays) || 0;
       const absentDays       = Number(saved.absentDays) || 0;
       const finalAmount      = saved.finalAmount !== undefined && saved.finalAmount !== null ? Number(saved.finalAmount) : null;
-      const sideIncome       = Number(saved.sideIncome) || 0;
+      const sideManual       = Number(saved.sideIncome) || 0;
+      const allowance        = getAllowance(settings.allowanceHistory, year, monthKey);
+      const sideIncome       = sideManual + allowance;
       const commuteOverride  = saved.commuteOverride !== undefined && saved.commuteOverride !== null ? Number(saved.commuteOverride) : null;
 
       const takeHomePay    = saved.takeHomePay !== undefined && saved.takeHomePay !== null ? Number(saved.takeHomePay) : null;
@@ -225,7 +238,7 @@ const WorkScheduleCalculator = () => {
       const calculated      = baseIncome + overtimeIncome + holidayIncome;
       const partIncome      = finalAmount !== null ? finalAmount : calculated;
 
-      monthly.push({ month: monthKey, workDays, actualWorkDays, absentDays, overtimeMinutes, holidayDays, baseIncome, absentDeduct, overtimeIncome, holidayIncome, autoCommute, commuteIncome, commuteOverride, calculated, finalAmount, partIncome, sideIncome, takeHomePay, total: partIncome + sideIncome + commuteIncome });
+      monthly.push({ month: monthKey, workDays, actualWorkDays, absentDays, overtimeMinutes, holidayDays, baseIncome, absentDeduct, overtimeIncome, holidayIncome, autoCommute, commuteIncome, commuteOverride, calculated, finalAmount, partIncome, sideIncome, sideManual, allowance, takeHomePay, total: partIncome + sideIncome + commuteIncome });
     }
 
     const totalPartIncome   = monthly.reduce((sum, m) => sum + m.partIncome, 0);
@@ -276,7 +289,7 @@ const WorkScheduleCalculator = () => {
         const prevOTInc   = Math.round(hourlyWage * 1.25 / 6 * (Number(sv.overtimeMinutes) || 0));
         const prevHDInc   = Math.round(hourlyWage * 1.35 * workHours * (Number(sv.holidayDays) || 0));
         payPartIncome    += prevFinal !== null ? prevFinal : prevBase + prevOTInc + prevHDInc;
-        paySideIncome    += Number(sv.sideIncome) || 0;
+        paySideIncome    += (Number(sv.sideIncome) || 0) + getAllowance(settings.allowanceHistory, year - 1, pm);
         // 交通費: commuteOverrideがあればそれを、なければ実出勤日数で自動計算
         const prevAutoCommute = Math.round(settings.commuteDistance * 2 * (settings.commuteRate || 20) * prevActualWd);
         payCommuteIncome += sv.commuteOverride != null ? Number(sv.commuteOverride) : prevAutoCommute;
@@ -353,6 +366,54 @@ const WorkScheduleCalculator = () => {
     if (settingsDraft.workDays.length === 0) return;
     setSettings(settingsDraft);
     setShowSettings(false);
+  };
+
+  const [backupMsg, setBackupMsg] = useState('');
+
+  const exportData = () => {
+    try {
+      const payload = { app: 'workCalc', version: 4, exportedAt: new Date().toISOString(), year, allYearsData, settings };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const d = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      a.href = url;
+      a.download = `work-calc-backup-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setBackupMsg('✅ バックアップファイルを書き出しました');
+    } catch (e) {
+      setBackupMsg('⚠️ 書き出しに失敗しました');
+    }
+  };
+
+  const importData = (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const p = JSON.parse(reader.result);
+        if (!p || typeof p.allYearsData !== 'object' || p.allYearsData === null || typeof p.settings !== 'object' || p.settings === null) {
+          throw new Error('invalid');
+        }
+        if (!window.confirm('現在のデータをバックアップの内容で上書きします。よろしいですか？')) return;
+        setAllYearsData(p.allYearsData);
+        setSettings({ ...DEFAULT_SETTINGS, ...p.settings });
+        if (p.year) setYear(Number(p.year));
+        setShowSettings(false);
+        setBackupMsg('');
+        window.alert('データを読み込みました');
+      } catch (err) {
+        setBackupMsg('⚠️ 読み込めませんでした。バックアップファイルを確認してください');
+      }
+    };
+    reader.onerror = () => setBackupMsg('⚠️ ファイルを読み込めませんでした');
+    reader.readAsText(file);
   };
 
   const workDayLabel = settings.workDays.map(d => DAY_LABELS[d]).join('・') + '曜日';
@@ -504,6 +565,28 @@ const WorkScheduleCalculator = () => {
                 )}
               </div>
 
+              {/* 手当の設定 */}
+              <div style={{ marginBottom: '22px' }}>
+                <p style={{ margin: '0 0 4px', fontSize: '13px', fontWeight: '700', color: '#1e1b4b' }}>手当（月額・履歴）</p>
+                <p style={{ margin: '0 0 8px', fontSize: '11px', color: '#6b7280', lineHeight: 1.5 }}>「何年何月から月いくら」で登録します。各月はその月に当てはまる金額が自動で「その他収入」に加わります。金額が変わったら1行足すだけで、過去の月は変わりません。</p>
+                {(settingsDraft.allowanceHistory || []).map((h, i) => {
+                  const upd = (k, v) => setSettingsDraft(p => ({ ...p, allowanceHistory: p.allowanceHistory.map((x, j) => j === i ? { ...x, [k]: v } : x) }));
+                  return (
+                    <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '6px', flexWrap: 'wrap' }}>
+                      <input type="number" value={h.year} onChange={e => upd('year', Number(e.target.value))} style={{ width: '64px', padding: '8px 4px', border: '1.5px solid #d1d5db', borderRadius: '8px', fontSize: '16px', textAlign: 'center' }} />
+                      <span style={{ fontSize: '12px', color: '#6b7280' }}>年</span>
+                      <select value={h.month} onChange={e => upd('month', Number(e.target.value))} style={{ padding: '8px 4px', border: '1.5px solid #d1d5db', borderRadius: '8px', fontSize: '16px' }}>
+                        {[1,2,3,4,5,6,7,8,9,10,11,12].map(m => <option key={m} value={m}>{m}</option>)}
+                      </select>
+                      <span style={{ fontSize: '12px', color: '#6b7280' }}>月〜 ¥</span>
+                      <input type="number" value={h.amount || ''} onChange={e => upd('amount', e.target.value === '' ? 0 : Number(e.target.value))} placeholder="0" style={{ width: '80px', padding: '8px 4px', border: '1.5px solid #d1d5db', borderRadius: '8px', fontSize: '16px', textAlign: 'center' }} />
+                      <button type="button" onClick={() => setSettingsDraft(p => ({ ...p, allowanceHistory: p.allowanceHistory.filter((_, j) => j !== i) }))} style={{ border: 'none', background: '#fee2e2', color: '#dc2626', borderRadius: '8px', padding: '8px 10px', cursor: 'pointer', fontSize: '13px' }}>削除</button>
+                    </div>
+                  );
+                })}
+                <button type="button" onClick={() => setSettingsDraft(p => ({ ...p, allowanceHistory: [...(p.allowanceHistory || []), { year, month: 1, amount: 0 }] }))} style={{ padding: '8px 14px', border: '1.5px dashed #6366f1', borderRadius: '8px', background: 'white', color: '#6366f1', fontWeight: '700', fontSize: '13px', cursor: 'pointer' }}>＋ 手当を追加</button>
+              </div>
+
               {/* 休日扱いの設定 */}
               <div style={{ marginBottom: '22px' }}>
                 <label style={{ display: 'block', fontSize: '13px', fontWeight: '700', color: '#374151', marginBottom: '10px' }}>休日扱いの設定</label>
@@ -565,6 +648,20 @@ const WorkScheduleCalculator = () => {
                     </div>
                   )}
                 </div>
+              </div>
+
+              <div style={{ marginBottom: '16px', padding: '12px', border: '1.5px solid #e0e7ff', borderRadius: '10px', background: '#f8f9ff' }}>
+                <p style={{ margin: '0 0 4px', fontSize: '13px', fontWeight: '700', color: '#1e1b4b' }}>💾 バックアップ</p>
+                <p style={{ margin: '0 0 10px', fontSize: '11px', color: '#6b7280', lineHeight: 1.5 }}>データはこの端末のブラウザ内にのみ保存されています。機種変更やデータ消去に備えて、ときどき書き出してください。</p>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button type="button" onClick={exportData}
+                    style={{ flex: '1 1 140px', padding: '10px', border: 'none', borderRadius: '8px', background: '#6366f1', color: 'white', fontWeight: '700', fontSize: '13px', cursor: 'pointer' }}>書き出し (JSON)</button>
+                  <label style={{ flex: '1 1 140px', padding: '10px', border: '1.5px solid #6366f1', borderRadius: '8px', background: 'white', color: '#6366f1', fontWeight: '700', fontSize: '13px', cursor: 'pointer', textAlign: 'center', boxSizing: 'border-box' }}>
+                    読み込み
+                    <input type="file" accept=".json,application/json" onChange={importData} style={{ display: 'none' }} />
+                  </label>
+                </div>
+                {backupMsg && <p style={{ margin: '8px 0 0', fontSize: '12px', color: '#4b5563' }}>{backupMsg}</p>}
               </div>
 
               <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', paddingTop: '16px', borderTop: '1px solid #f3f4f6' }}>
@@ -664,7 +761,8 @@ const WorkScheduleCalculator = () => {
                 const prevAbsent   = Number(sv.absentDays) || 0;
                 const prevActualWd = Math.max(0, prevWd - prevAbsent);
                 const prevFinal    = sv.finalAmount != null ? Number(sv.finalAmount) : null;
-                const prevSide     = Number(sv.sideIncome) || 0;
+                const prevAllowance = getAllowance(settings.allowanceHistory, prevYear, pm);
+                const prevSide     = (Number(sv.sideIncome) || 0) + prevAllowance;
                 const prevCO       = sv.commuteOverride != null ? Number(sv.commuteOverride) : null;
                 const prevBase     = prevActualWd * settings.workHours * settings.hourlyWage;
                 const prevAbsentDeduct = prevAbsent * settings.workHours * settings.hourlyWage;
@@ -883,12 +981,13 @@ const WorkScheduleCalculator = () => {
                     <span style={{ fontSize: '10px', color: '#9ca3af', fontWeight: '600' }}>その他収入</span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '2px', width: '100%', justifyContent: 'center' }}>
                       <span style={{ fontSize: '10px', color: '#9ca3af', flexShrink: 0 }}>¥</span>
-                      <input type="number" value={data.sideIncome || ''}
+                      <input type="number" value={data.sideManual || ''}
                         onChange={(e) => updateMonth(data.month, 'sideIncome', e.target.value === '' ? 0 : Number(e.target.value))}
                         style={{ width: '100%', maxWidth: '80px', padding: '3px 4px', textAlign: 'center', border: '1.5px solid #86efac', borderRadius: '5px', fontSize: '12px', minWidth: 0 }}
                         placeholder="0" />
                     </div>
                     <span style={{ fontSize: '10px', color: '#16a34a' }}>¥{formatCurrency(data.sideIncome || 0)}</span>
+                    {data.allowance > 0 && <span style={{ fontSize: '10px', color: '#6b7280' }}>手当¥{formatCurrency(data.allowance)}込</span>}
                   </div>
                 </div>
                 {/* 交通費（設定時のみ表示） */}
@@ -1005,12 +1104,13 @@ const WorkScheduleCalculator = () => {
   );
 };
 
+
 ReactDOM.createRoot(document.getElementById('root')).render(<WorkScheduleCalculator />);
 </script>
 <script>
 if ('serviceWorker' in navigator) {
   const swCode = `
-    const CACHE = 'work-calc-v5';
+    const CACHE = 'work-calc-v7';
     self.addEventListener('install', e => {
       e.waitUntil(caches.open(CACHE).then(c => c.addAll([
         './', './index.html',
