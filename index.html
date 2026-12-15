@@ -76,7 +76,10 @@ const getAllowance = (history, y, m) => {
   let best = null;
   (history || []).forEach(h => {
     const k = Number(h.year) * 12 + Number(h.month);
-    if (k <= y * 12 + m && (best === null || k >= best.k)) best = { k, amount: Number(h.amount) || 0 };
+    const cur = y * 12 + m;
+    const hasEnd = h.endYear && h.endMonth;
+    const endK = hasEnd ? Number(h.endYear) * 12 + Number(h.endMonth) : Infinity;
+    if (k <= cur && cur <= endK && (best === null || k >= best.k)) best = { k, amount: Number(h.amount) || 0 };
   });
   return best ? best.amount : 0;
 };
@@ -634,6 +637,14 @@ const WorkScheduleCalculator = () => {
                       </select>
                       <span style={{ fontSize: '12px', color: '#6b7280' }}>月勤務分〜 ¥</span>
                       <input type="number" value={h.amount || ''} onChange={e => upd('amount', e.target.value === '' ? 0 : Number(e.target.value))} placeholder="0" style={{ width: '80px', padding: '8px 4px', border: '1.5px solid #d1d5db', borderRadius: '8px', fontSize: '16px', textAlign: 'center' }} />
+                      <span style={{ fontSize: '11px', color: '#6b7280', width: '100%', marginTop: '2px' }}>終了（空欄＝ずっと継続）：</span>
+                      <input type="number" value={h.endYear || ''} placeholder="年" onChange={e => upd('endYear', e.target.value === '' ? '' : Number(e.target.value))} style={{ width: '64px', padding: '8px 4px', border: '1.5px solid #d1d5db', borderRadius: '8px', fontSize: '16px', textAlign: 'center' }} />
+                      <span style={{ fontSize: '12px', color: '#6b7280' }}>年</span>
+                      <select value={h.endMonth || ''} onChange={e => upd('endMonth', e.target.value === '' ? '' : Number(e.target.value))} style={{ padding: '8px 4px', border: '1.5px solid #d1d5db', borderRadius: '8px', fontSize: '16px' }}>
+                        <option value="">--</option>
+                        {[1,2,3,4,5,6,7,8,9,10,11,12].map(m => <option key={m} value={m}>{m}</option>)}
+                      </select>
+                      <span style={{ fontSize: '12px', color: '#6b7280' }}>月勤務分まで</span>
                       {(settingsDraft.paymentDelay || 0) > 0 && (
                         <span style={{ fontSize: '10px', color: '#6366f1', width: '100%' }}>
                           → 振込は{(((Number(h.month) - 1 + settingsDraft.paymentDelay) % 12) + 1)}月分の給料から
@@ -643,7 +654,7 @@ const WorkScheduleCalculator = () => {
                     </div>
                   );
                 })}
-                <button type="button" onClick={() => setSettingsDraft(p => ({ ...p, allowanceHistory: [...(p.allowanceHistory || []), { year, month: 1, amount: 0 }] }))} style={{ padding: '8px 14px', border: '1.5px dashed #6366f1', borderRadius: '8px', background: 'white', color: '#6366f1', fontWeight: '700', fontSize: '13px', cursor: 'pointer' }}>＋ 手当を追加</button>
+                <button type="button" onClick={() => setSettingsDraft(p => ({ ...p, allowanceHistory: [...(p.allowanceHistory || []), { year, month: 1, amount: 0, endYear: '', endMonth: '' }] }))} style={{ padding: '8px 14px', border: '1.5px dashed #6366f1', borderRadius: '8px', background: 'white', color: '#6366f1', fontWeight: '700', fontSize: '13px', cursor: 'pointer' }}>＋ 手当を追加</button>
               </div>
 
               {/* 休日扱いの設定 */}
@@ -1171,7 +1182,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(<WorkScheduleCalcula
 <script>
 if ('serviceWorker' in navigator) {
   const swCode = `
-    const CACHE = 'work-calc-v10';
+    const CACHE = 'work-calc-v11';
     self.addEventListener('install', e => {
       e.waitUntil(caches.open(CACHE).then(c => c.addAll([
         './', './index.html',
