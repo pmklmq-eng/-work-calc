@@ -1,5 +1,5 @@
-// オフライン対応用 Service Worker（v18）
-const CACHE = 'work-calc-v18';
+// オフライン対応用 Service Worker（v19）
+const CACHE = 'work-calc-v19';
 const CORE = ['./', './index.html', './manifest.json'];
 const CDN = [
   'https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js',

@@ -167,19 +167,36 @@ const downloadCsv = (filename, rows) => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
+// 月カードの「その他の調整」折りたたみ（欠勤・追加勤務は使う月だけ開く）
+const AdjustBox = ({ badge, children }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <div style={{ borderBottom: '1px solid #f0f0f0' }}>
+      <button type="button" onClick={() => setOpen(o => !o)}
+        style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '8px 14px', border: 'none', background: badge ? '#fef2f2' : '#fafafa', cursor: 'pointer', textAlign: 'left' }}>
+        <span style={{ fontSize: '11px', color: '#6b7280', fontWeight: '600' }}>
+          欠勤・追加勤務{badge ? <span style={{ marginLeft: '6px', fontSize: '10px', color: '#dc2626', fontWeight: '700' }}>{badge}</span> : null}
+        </span>
+        <span style={{ fontSize: '11px', color: '#6366f1', flexShrink: 0 }}>{open ? '▲ 閉じる' : '▼ 開く'}</span>
+      </button>
+      {open && <div>{children}</div>}
+    </div>
+  );
+};
+
 // 欠勤（時間）・追加勤務（割増なし・時間）の入力行
 const ExtraInputs = ({ absentHours, extraHours, onAbsent, onExtra, absentDeduct, extraIncome, bg }) => {
-  const box = { padding: '8px', display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'center', minWidth: 0 };
+  const box = { padding: '8px 4px', overflow: 'hidden', display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'center', minWidth: 0 };
   const inp = { width: '64px', padding: '3px 2px', textAlign: 'center', border: '1.5px solid #d1d5db', borderRadius: '5px', fontSize: '13px', minWidth: 0 };
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderTop: '1px solid #f0f0f0', background: bg || 'transparent' }}>
       <div style={{ ...box, borderRight: '1px solid #f0f0f0' }}>
-        <span style={{ fontSize: '10px', color: '#9ca3af', fontWeight: '600' }}>欠勤（時間）</span>
+        <span style={{ fontSize: '10px', color: '#9ca3af', fontWeight: '600', textAlign: 'center', lineHeight: 1.3 }}>欠勤（時間）</span>
         <input type="number" min="0" step="0.5" value={absentHours || ''} placeholder="0" onChange={e => onAbsent(e.target.value === '' ? 0 : Math.max(0, Number(e.target.value)))} style={{ ...inp, borderColor: '#fca5a5' }} />
         <span style={{ fontSize: '10px', color: '#dc2626', fontWeight: '600', whiteSpace: 'nowrap' }}>{absentHours > 0 ? `−¥${formatCurrency(absentDeduct)}` : '　'}</span>
       </div>
       <div style={box}>
-        <span style={{ fontSize: '10px', color: '#9ca3af', fontWeight: '600', whiteSpace: 'nowrap' }}>追加勤務・割増なし（時間）</span>
+        <span style={{ fontSize: '10px', color: '#9ca3af', fontWeight: '600', textAlign: 'center', lineHeight: 1.3 }}>追加勤務（割増なし）時間</span>
         <input type="number" min="0" step="0.5" value={extraHours || ''} placeholder="0" onChange={e => onExtra(e.target.value === '' ? 0 : Math.max(0, Number(e.target.value)))} style={{ ...inp, borderColor: '#a7f3d0' }} />
         <span style={{ fontSize: '10px', color: '#059669', fontWeight: '600', whiteSpace: 'nowrap' }}>{extraHours > 0 ? `＋¥${formatCurrency(extraIncome)}` : '　'}</span>
       </div>
@@ -343,6 +360,7 @@ const WorkScheduleCalculator = () => {
       const actualWorkDays  = Math.max(0, workDays - absentDays);
       const nh              = netHours(hoursSum, workDays, absentDays, cfgM, absentHoursIn);
       const baseIncome      = Math.round(nh.hours * hourlyWage);
+      const baseIncomeFull  = Math.round(hoursSum * hourlyWage);
       const absentDeduct    = Math.round(nh.absentHours * hourlyWage);
       const overtimeIncome  = Math.round(hourlyWage * (Number(settings.overtimeRate) || 1.25) / 6 * overtimeMinutes);
       const holidayIncome   = Math.round(hourlyWage * (Number(settings.holidayRate) || 1.35) * avgHours(cfgM) * holidayDays);
@@ -352,7 +370,7 @@ const WorkScheduleCalculator = () => {
       const calculated      = baseIncome + overtimeIncome + holidayIncome + extraIncome;
       const partIncome      = finalAmount !== null ? finalAmount : calculated;
 
-      monthly.push({ month: monthKey, workDays, actualWorkDays, absentDays, absentHoursIn, extraHours, extraIncome, overtimeMinutes, holidayDays, baseIncome, absentDeduct, overtimeIncome, holidayIncome, autoCommute, commuteIncome, commuteOverride, calculated, finalAmount, partIncome, sideIncome, sideManual, allowance, takeHomePay, total: partIncome + sideIncome + commuteIncome });
+      monthly.push({ month: monthKey, workDays, actualWorkDays, absentDays, absentHoursIn, extraHours, extraIncome, baseIncomeFull, overtimeMinutes, holidayDays, baseIncome, absentDeduct, overtimeIncome, holidayIncome, autoCommute, commuteIncome, commuteOverride, calculated, finalAmount, partIncome, sideIncome, sideManual, allowance, takeHomePay, total: partIncome + sideIncome + commuteIncome });
     }
 
     const totalPartIncome   = monthly.reduce((sum, m) => sum + m.partIncome, 0);
@@ -1163,14 +1181,19 @@ const WorkScheduleCalculator = () => {
                         <span style={{ fontWeight: '800', fontSize: '15px', color: '#b45309', whiteSpace: 'nowrap' }}>¥{formatCurrency(prevTotal)}</span>
                       </div>
                     </div>
-                    {/* 欠勤行 */}
-                    <div style={{ padding: '8px 14px', background: '#fef2f2', borderBottom: '1px solid #f0f0f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
-                        <span style={{ fontSize: '10px', color: '#dc2626', fontWeight: '600' }}>欠勤</span>
-                        {prevAbsent > 0 && <span style={{ fontSize: '10px', color: '#9ca3af' }}>−¥{formatCurrency(prevAbsentDeduct)}</span>}
+                    {/* 欠勤・追加勤務（折りたたみ） */}
+                    <AdjustBox badge={(prevAbsent > 0 || prevAbsH > 0 || prevExH > 0) ? '入力あり' : ''}>
+                      <div style={{ padding: '8px 14px', background: '#fef2f2', borderTop: '1px solid #f0f0f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
+                          <span style={{ fontSize: '10px', color: '#dc2626', fontWeight: '600' }}>欠勤（日数）</span>
+                          {prevAbsent > 0 && <span style={{ fontSize: '10px', color: '#9ca3af' }}>−¥{formatCurrency(Math.round(prevAbsent * (prevWd > 0 ? prevHrs * cfgP.hourlyWage / prevWd : 0)))}</span>}
+                        </div>
+                        <StepInput value={prevAbsent} onChange={v => updatePrevMonth('absentDays', Math.min(v, prevWd))} borderColor="#fca5a5" />
                       </div>
-                      <StepInput value={prevAbsent} onChange={v => updatePrevMonth('absentDays', Math.min(v, prevWd))} borderColor="#fca5a5" />
-                    </div>
+                      <ExtraInputs absentHours={prevAbsH} extraHours={prevExH}
+                        onAbsent={v => updatePrevMonth('absentHours', v)} onExtra={v => updatePrevMonth('extraHours', v)}
+                        absentDeduct={Math.round(prevNh.absentHours * cfgP.hourlyWage)} extraIncome={prevExInc} />
+                    </AdjustBox>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
                       <div style={{ padding: '10px 8px', borderRight: '1px solid #f0f0f0', display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'center', background: '#fef9f0' }}>
                         <span style={{ fontSize: '10px', color: '#9ca3af', fontWeight: '600' }}>時間外（10分単位）</span>
@@ -1183,9 +1206,6 @@ const WorkScheduleCalculator = () => {
                         <span style={{ fontSize: '10px', color: '#e11d48', fontWeight: '600' }}>{prevHD}日 → ¥{formatCurrency(prevHDInc)}</span>
                       </div>
                     </div>
-                    <ExtraInputs absentHours={prevAbsH} extraHours={prevExH}
-                      onAbsent={v => updatePrevMonth('absentHours', v)} onExtra={v => updatePrevMonth('extraHours', v)}
-                      absentDeduct={Math.round(prevNh.absentHours * cfgP.hourlyWage)} extraIncome={prevExInc} />
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderTop: '1px solid #f0f0f0' }}>
                       <div style={{ padding: '10px 8px', borderRight: '1px solid #f0f0f0', background: '#fffdf5', display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'center' }}>
                         <span style={{ fontSize: '10px', color: '#9ca3af', fontWeight: '600' }}>最終調整額</span>
@@ -1293,16 +1313,19 @@ const WorkScheduleCalculator = () => {
                     <span style={{ fontWeight: '800', fontSize: '15px', color: '#7c3aed', whiteSpace: 'nowrap' }}>¥{formatCurrency(data.total)}</span>
                   </div>
                 </div>
-                {/* 欠勤行 */}
-                {(data.absentDays > 0 || true) && (
-                  <div style={{ padding: '8px 14px', background: '#fef2f2', borderBottom: '1px solid #f0f0f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                {/* 欠勤・追加勤務（折りたたみ） */}
+                <AdjustBox badge={(data.absentDays > 0 || data.absentHoursIn > 0 || data.extraHours > 0) ? '入力あり' : ''}>
+                  <div style={{ padding: '8px 14px', background: '#fef2f2', borderTop: '1px solid #f0f0f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
-                      <span style={{ fontSize: '10px', color: '#dc2626', fontWeight: '600' }}>欠勤</span>
-                      {data.absentDays > 0 && <span style={{ fontSize: '10px', color: '#9ca3af' }}>−¥{formatCurrency(data.absentDeduct)}</span>}
+                      <span style={{ fontSize: '10px', color: '#dc2626', fontWeight: '600' }}>欠勤（日数）</span>
+                      {data.absentDays > 0 && <span style={{ fontSize: '10px', color: '#9ca3af' }}>−¥{formatCurrency(Math.round(data.absentDays * (data.workDays > 0 ? data.baseIncomeFull / data.workDays : 0)))}</span>}
                     </div>
                     <StepInput value={data.absentDays || 0} onChange={v => updateMonth(data.month, 'absentDays', Math.min(v, data.workDays))} borderColor="#fca5a5" />
                   </div>
-                )}
+                  <ExtraInputs absentHours={data.absentHoursIn} extraHours={data.extraHours}
+                    onAbsent={v => updateMonth(data.month, 'absentHours', v)} onExtra={v => updateMonth(data.month, 'extraHours', v)}
+                    absentDeduct={data.absentDeduct} extraIncome={data.extraIncome} />
+                </AdjustBox>
                 {/* 入力行1: 時間外・休日出勤 */}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0', borderTop: 'none' }}>
                   {/* 時間外（10分単位） */}
@@ -1340,9 +1363,6 @@ const WorkScheduleCalculator = () => {
                     </span>
                   </div>
                 </div>
-                <ExtraInputs absentHours={data.absentHoursIn} extraHours={data.extraHours}
-                  onAbsent={v => updateMonth(data.month, 'absentHours', v)} onExtra={v => updateMonth(data.month, 'extraHours', v)}
-                  absentDeduct={data.absentDeduct} extraIncome={data.extraIncome} />
                 {/* 入力行2: 最終調整額・その他収入 */}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0', borderTop: '1px solid #f0f0f0' }}>
                   {/* 最終調整額 */}
