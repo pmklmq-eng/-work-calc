@@ -52,6 +52,7 @@ const DEFAULT_SETTINGS = {
   paymentDelay: 1,
   commuteDistance: 0, // 片道距離（km）
   commuteRate: 20,    // 1kmあたりの単価（円）
+  spouse: { husbandBand: '', otherIncome: 0, husbandRate: '' }, // 配偶者控除の目安用
   takeHomeMonths: 3,  // 予想手取りに使う直近の月数
   dayHours: {},       // 曜日ごとの勤務時間（未設定は workHours）
   deduct: { resident: 0, residentYear: 2026, health: 0, pension: 0, insYear: 2026, insMonth: 4, empRate: 0.5, incomeTax: '' },
@@ -227,6 +228,41 @@ const ExtraInputs = ({ absentHours, extraHours, onAbsent, onExtra, absentDeduct,
     </div>
   );
 };
+
+// 配偶者控除・配偶者特別控除の基準（年分ごとに管理。国税庁の公開情報をもとに登録）
+// salaryMin: 給与所得控除の最低額。tiers: [配偶者の合計所得の上限(円), [本人900万以下, 900超950以下, 950超1000以下]の控除額(円)]
+const SPOUSE_RULES = {
+  2026: {
+    note: '令和8年分',
+    salaryMin: 740000,
+    salaryMaxFormula: 2190999,
+    // 住民税（令和9年度分）の控除額。tiers と同じ並び
+    resTiers: [
+      [330000, 220000, 110000], [330000, 220000, 110000], [330000, 220000, 110000],
+      [310000, 210000, 110000], [260000, 180000, 90000], [210000, 140000, 70000],
+      [160000, 110000, 60000], [110000, 80000, 40000], [60000, 40000, 20000], [30000, 20000, 10000],
+    ],
+    tiers: [
+      [620000, [380000, 260000, 130000], '配偶者控除'],
+      [950000, [380000, 260000, 130000], '配偶者特別控除'],
+      [1000000, [360000, 240000, 120000], '配偶者特別控除'],
+      [1050000, [310000, 210000, 110000], '配偶者特別控除'],
+      [1100000, [260000, 180000, 90000], '配偶者特別控除'],
+      [1150000, [210000, 140000, 70000], '配偶者特別控除'],
+      [1200000, [160000, 110000, 60000], '配偶者特別控除'],
+      [1250000, [110000, 80000, 40000], '配偶者特別控除'],
+      [1300000, [60000, 40000, 20000], '配偶者特別控除'],
+      [1330000, [30000, 20000, 10000], '配偶者特別控除'],
+    ],
+  },
+};
+const HUSBAND_BANDS = [
+  { v: '', label: '選ばない（目安の幅だけ表示）' },
+  { v: '0', label: '合計所得900万円以下' },
+  { v: '1', label: '900万円超950万円以下' },
+  { v: '2', label: '950万円超1,000万円以下' },
+  { v: 'over', label: '1,000万円超（控除なし）' },
+];
 
 const Collapse = ({ title, badge, open, onToggle, children }) => (
   <div style={{ marginBottom: '14px', border: '1.5px solid #e0e7ff', borderRadius: '10px', background: 'white' }}>
@@ -617,6 +653,7 @@ const WorkScheduleCalculator = () => {
   };
 
   const [backupMsg, setBackupMsg] = useState('');
+  const [spouseOpen, setSpouseOpen] = useState(false);
 
   const exportData = () => {
     try {
@@ -1209,6 +1246,99 @@ const WorkScheduleCalculator = () => {
             )}
           </div>
         </div>
+
+        {/* 配偶者控除の目安（夫が受ける控除の判定用） */}
+        {(() => {
+          const rule = SPOUSE_RULES[year];
+          const sp = settings.spouse || { husbandBand: '', otherIncome: 0 };
+          const y = calculateSchedule.yearly;
+          const S = (y.payPartIncome || 0) + (y.paySideIncome || 0); // 給与等の収入見込み（通勤手当は除く）
+          const other = Number(sp.otherIncome) || 0;
+          let body = null, badge = '';
+          if (!rule) {
+            body = <p style={{ margin: 0, fontSize: '12px', color: '#6b7280', lineHeight: 1.6 }}>{year}年分の基準はまだ登録していないため、判定は出しません。国税庁の最新情報で確認してください。</p>;
+          } else if (S <= 0) {
+            body = <p style={{ margin: 0, fontSize: '12px', color: '#6b7280', lineHeight: 1.6 }}>この年の給与の見込みがまだ無いため、判定できません。</p>;
+          } else {
+            const salaryInc = S <= rule.salaryMin ? 0 : (S <= rule.salaryMaxFormula ? S - rule.salaryMin : null);
+            const total = salaryInc === null ? null : salaryInc + other;
+            const tier = total === null ? null : rule.tiers.find(t => total <= t[0]);
+            const bi = sp.husbandBand === '' ? null : sp.husbandBand === 'over' ? 'over' : Number(sp.husbandBand);
+            const man = v => `${Math.round(v / 1000) / 10}万円`;
+            let verdict, vcol = '#374151';
+            if (total === null || !tier) {
+              verdict = '配偶者控除・配偶者特別控除は受けられない見込みです（給与所得＋その他の所得が133万円を超える）。'; vcol = '#b45309';
+            } else if (bi === 'over') {
+              verdict = '夫の合計所得が1,000万円を超えると、控除は受けられません。'; vcol = '#b45309';
+            } else if (bi === null) {
+              verdict = `${tier[2]}の対象になる見込みです。控除額は、夫の所得に応じて ${man(tier[1][0])}〜${man(tier[1][2])}（900万円以下なら最大 ${man(tier[1][0])}）。`; vcol = '#15803d';
+            } else {
+              verdict = `${tier[2]}の対象になる見込みです。夫の控除額の目安は ${man(tier[1][bi])} です。`; vcol = '#15803d';
+            }
+            badge = !tier || total === null ? '対象外の見込み' : tier[2] === '配偶者控除' ? '配偶者控除' : '特別控除';
+            body = (
+              <div style={{ fontSize: '12px', color: '#374151', lineHeight: 1.7 }}>
+                <div style={{ background: '#f9fafb', borderRadius: '8px', padding: '8px 10px', marginBottom: '8px' }}>
+                  <div>給与等の収入見込み（{y.delay > 0 ? '支払月ベース・' : ''}通勤手当を除く）：<b>¥{formatCurrency(S)}</b></div>
+                  <div>給与所得（収入−給与所得控除{man(rule.salaryMin)}）：<b>¥{formatCurrency(salaryInc === null ? 0 : salaryInc)}</b></div>
+                  {other > 0 && <div>給与以外の所得：<b>¥{formatCurrency(other)}</b></div>}
+                  <div>合計所得金額の見込み：<b>¥{formatCurrency(total === null ? 0 : total)}</b></div>
+                </div>
+                <p style={{ margin: '0 0 8px', fontWeight: '700', color: vcol }}>{verdict}</p>
+                <label style={{ display: 'block', fontSize: '11px', color: '#6b7280', marginBottom: '4px' }}>夫の合計所得（控除額の計算に使います）</label>
+                <select value={sp.husbandBand} onChange={e => setSettings(p => ({ ...p, spouse: { ...sp, husbandBand: e.target.value } }))}
+                  style={{ width: '100%', padding: '8px', border: '1.5px solid #d1d5db', borderRadius: '8px', fontSize: '14px', marginBottom: '8px', background: 'white' }}>
+                  {HUSBAND_BANDS.map(b => <option key={b.v} value={b.v}>{b.label}</option>)}
+                </select>
+                <label style={{ display: 'block', fontSize: '11px', color: '#6b7280', marginBottom: '4px' }}>夫の所得税率（課税所得による。源泉徴収票の「課税される所得金額」で確認）</label>
+                <select value={sp.husbandRate || ''} onChange={e => setSettings(p => ({ ...p, spouse: { ...sp, husbandRate: e.target.value } }))}
+                  style={{ width: '100%', padding: '8px', border: '1.5px solid #d1d5db', borderRadius: '8px', fontSize: '14px', marginBottom: '8px', background: 'white' }}>
+                  <option value="">選ばない</option>
+                  <option value="5">5%（195万円以下）</option>
+                  <option value="10">10%（195万円超〜330万円以下）</option>
+                  <option value="20">20%（330万円超〜695万円以下）</option>
+                  <option value="23">23%（695万円超〜900万円以下）</option>
+                  <option value="33">33%（900万円超〜1,800万円以下）</option>
+                </select>
+                {(() => {
+                  const rate = Number(sp.husbandRate) || 0;
+                  if (!tier || total === null || bi === null || bi === 'over' || !rate) {
+                    return <p style={{ margin: '0 0 8px', fontSize: '11px', color: '#6b7280' }}>夫の合計所得と所得税率を選ぶと、所得税がいくら減るかの目安が出ます。</p>;
+                  }
+                  const ded = tier[1][bi];
+                  const save = Math.round(ded * rate / 100 * 1.021);
+                  // 住民税（令和9年度分）: 控除額の表は市の公式ページで確認。税率は一律10%
+                  const resDed = rule.resTiers[rule.tiers.indexOf(tier)][bi];
+                  const resSave = Math.round(resDed * 0.1);
+                  return (
+                    <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px', padding: '8px 10px', marginBottom: '8px' }}>
+                      <div style={{ fontSize: '11px', color: '#6b7280' }}>夫の所得税の軽減額（年・目安）</div>
+                      <div style={{ fontSize: '18px', fontWeight: '800', color: '#15803d' }}>約 ¥{formatCurrency(save)}</div>
+                      <div style={{ fontSize: '10px', color: '#9ca3af' }}>所得税：控除額{man(ded)} × 税率{rate}%（復興特別所得税2.1%込み）</div>
+                      {(
+                        <>
+                          <div style={{ fontSize: '12px', color: '#15803d', marginTop: '6px' }}>住民税（翌年度）も約 <b>¥{formatCurrency(resSave)}</b> 減る目安（控除額{man(resDed)} × 10%）</div>
+                          <div style={{ fontSize: '12px', fontWeight: '800', color: '#15803d', marginTop: '4px' }}>合計 約 ¥{formatCurrency(save + resSave)}</div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
+                <label style={{ display: 'block', fontSize: '11px', color: '#6b7280', marginBottom: '4px' }}>給与以外の所得（副業などの、経費を引いた後の年間見込み）</label>
+                <input type="number" min="0" value={other || ''} placeholder="0" onChange={e => setSettings(p => ({ ...p, spouse: { ...sp, otherIncome: e.target.value === '' ? 0 : Math.max(0, Number(e.target.value)) } }))}
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '8px', border: '1.5px solid #d1d5db', borderRadius: '8px', fontSize: '16px', marginBottom: '8px' }} />
+                <p style={{ margin: 0, fontSize: '10px', color: '#9ca3af', lineHeight: 1.6 }}>
+                  {rule.note}の基準による目安です。「その他収入」には手当と手入力分が含まれます（非課税のものは含めないでください）。生計が同一であることなどの条件や、実際の控除額は夫の年末調整・確定申告で確認してください。社会保険の扶養は別の基準です。
+                </p>
+              </div>
+            );
+          }
+          return (
+            <Collapse title={`${year}年 夫の配偶者控除の目安`} badge={badge} open={!!spouseOpen} onToggle={() => setSpouseOpen(o => !o)}>
+              {body}
+            </Collapse>
+          );
+        })()}
 
         {/* Monthly Cards */}
         <div style={{ background: 'white', borderRadius: '16px', boxShadow: '0 4px 24px rgba(99,102,241,0.10)', padding: '16px', marginBottom: '12px' }}>
