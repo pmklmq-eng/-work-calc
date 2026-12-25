@@ -576,6 +576,7 @@ const WorkScheduleCalculator = () => {
         payPartIncome, paySideIncome, payCommuteIncome, payTotalIncome,
         average: Math.round(payTotalIncome / 12),
         totalTakeHome, takeHomeCount, takeHomeRatio, takeHomeRatioCount,
+        takeHomeEntries: thEntries,
         delay,
       }
     };
@@ -616,13 +617,22 @@ const WorkScheduleCalculator = () => {
     return `${neg ? '−' : ''}${d}日${d > 0 && hs ? 'と' : ''}${hs}`.replace(/^(−?)0日と/, '$1');
   };
 
-  // 手取り予想は実績入力から算出した手取り率を優先。未入力時は82%で概算する。
+  // 手取り予想は対象月より前の、12月を除く直近実績から算出。未入力時は82%で概算する。
   // 詳細な控除設定は使わず、毎月の入力は実績手取り額だけで完結させる。
   const DEFAULT_TAKE_HOME_RATIO = 0.82;
-  const predictTake = (gross) => {
-    const r = calculateSchedule.yearly.takeHomeRatio;
-    if (r !== null) return { amount: Math.round(gross * r), detailed: false, ratio: r, source: 'actual' };
-    return { amount: Math.round(gross * DEFAULT_TAKE_HOME_RATIO), detailed: false, ratio: DEFAULT_TAKE_HOME_RATIO, source: 'default' };
+  const predictTake = (gross, targetYear = year, targetMonth = 12) => {
+    // 予想対象月より前の実績から、12月を除いた直近Nか月を使用する。
+    const targetKey = targetYear * 12 + targetMonth;
+    const nRecent = settings.takeHomeMonths || 3;
+    const entries = (calculateSchedule.yearly.takeHomeEntries || [])
+      .filter(e => e.k < targetKey)
+      .sort((a, b) => b.k - a.k)
+      .slice(0, nRecent);
+    const grossSum = entries.reduce((sum, e) => sum + e.gross, 0);
+    const takeSum = entries.reduce((sum, e) => sum + e.take, 0);
+    const r = grossSum > 0 ? takeSum / grossSum : null;
+    if (r !== null) return { amount: Math.round(gross * r), detailed: false, ratio: r, source: 'actual', count: entries.length };
+    return { amount: Math.round(gross * DEFAULT_TAKE_HOME_RATIO), detailed: false, ratio: DEFAULT_TAKE_HOME_RATIO, source: 'default', count: 0 };
   };
 
   const calculateFutureIncome = (targetYear) => {
