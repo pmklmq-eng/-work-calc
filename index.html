@@ -1329,7 +1329,7 @@ const WorkScheduleCalculator = () => {
                 <>
                   {(() => {
                     const delay = settings.paymentDelay || 0;
-                    const forecastMonths = y.monthly.filter(m => m.month <= 12 - delay && m.takeHomePay === null);
+                    const forecastMonths = calculateSchedule.monthly.filter(m => m.month <= 12 - delay && m.takeHomePay === null);
                     const forecastTotal = forecastMonths.reduce((sum, m) => {
                       const estimate = predictTake(m.total, year, m.month);
                       return sum + (estimate ? estimate.amount : 0);
