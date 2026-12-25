@@ -1357,13 +1357,15 @@ const WorkScheduleCalculator = () => {
                       <p style={{ margin: 0, fontSize: '20px', fontWeight: '800', color: '#6d28d9', whiteSpace: 'nowrap' }}>¥{formatCurrency(y.totalTakeHome / y.takeHomeCount)}</p>
                     </div>
                   )}
-                  <div style={{ background: 'white', borderRadius: '10px', padding: '11px 14px', border: '2px solid #a5b4fc', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                    <div>
-                      <p style={{ margin: 0, fontSize: '12px', color: '#9ca3af', fontWeight: '600' }}>月手取り（予想）</p>
-                      <p style={{ margin: 0, fontSize: '10px', color: '#9ca3af' }}>{estimatedTakeHome ? (estimatedTakeHome.detailed ? '控除設定から推定' : estimatedTakeHome.source === 'default' ? '控除設定なしでも概算、設定で精度↑' : '実績の手取り率 ' + (estimatedTakeHome.ratio * 100).toFixed(1) + '% から推定') : '概算'}</p>
+                  {y.takeHomeCount < 12 && (
+                    <div style={{ background: 'white', borderRadius: '10px', padding: '11px 14px', border: '2px solid #a5b4fc', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                      <div>
+                        <p style={{ margin: 0, fontSize: '12px', color: '#9ca3af', fontWeight: '600' }}>月手取り（予想）</p>
+                        <p style={{ margin: 0, fontSize: '10px', color: '#9ca3af' }}>{estimatedTakeHome ? (estimatedTakeHome.detailed ? '控除設定から推定' : estimatedTakeHome.source === 'default' ? '控除設定なしでも概算、設定で精度↑' : '実績の手取り率 ' + (estimatedTakeHome.ratio * 100).toFixed(1) + '% から推定') : '概算'}</p>
+                      </div>
+                      <p style={{ margin: 0, fontSize: '20px', fontWeight: '800', color: '#4f46e5', whiteSpace: 'nowrap' }}>{estimatedTakeHome ? '¥' + formatCurrency(estimatedTakeHome.amount) : '—'}</p>
                     </div>
-                    <p style={{ margin: 0, fontSize: '20px', fontWeight: '800', color: '#4f46e5', whiteSpace: 'nowrap' }}>{estimatedTakeHome ? '¥' + formatCurrency(estimatedTakeHome.amount) : '—'}</p>
-                  </div>
+                  )}
                 </>
               );
             })()}
