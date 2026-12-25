@@ -582,7 +582,8 @@ const WorkScheduleCalculator = () => {
     return `${neg ? '−' : ''}${d}日${d > 0 && hs ? 'と' : ''}${hs}`.replace(/^(−?)0日と/, '$1');
   };
 
-  // 予想手取り: 控除が入っていて期限内ならそれで、なければ手取り率で
+  // 予想手取り: 控除設定を優先し、次に実績手取り率、どちらもなければ標準率で概算
+  const DEFAULT_TAKE_HOME_RATIO = 0.82; // 控除・実績未入力時の暫定目安
   const predictTake = (gross, wy, wm) => {
     const delay = settings.paymentDelay || 0;
     let m = wm + delay, y = wy;
@@ -590,8 +591,8 @@ const WorkScheduleCalculator = () => {
     const c = takeHomeCalc(gross, settings.deduct, y, m);
     if (c !== null) return { amount: c, detailed: true };
     const r = calculateSchedule.yearly.takeHomeRatio;
-    if (r !== null) return { amount: Math.round(gross * r), detailed: false, ratio: r };
-    return null;
+    if (r !== null) return { amount: Math.round(gross * r), detailed: false, ratio: r, source: 'actual' };
+    return { amount: Math.round(gross * DEFAULT_TAKE_HOME_RATIO), detailed: false, ratio: DEFAULT_TAKE_HOME_RATIO, source: 'default' };
   };
 
   const calculateFutureIncome = (targetYear) => {
@@ -1359,7 +1360,7 @@ const WorkScheduleCalculator = () => {
                   <div style={{ background: 'white', borderRadius: '10px', padding: '11px 14px', border: '2px solid #a5b4fc', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                     <div>
                       <p style={{ margin: 0, fontSize: '12px', color: '#9ca3af', fontWeight: '600' }}>月手取り（予想）</p>
-                      <p style={{ margin: 0, fontSize: '10px', color: '#9ca3af' }}>{estimatedTakeHome ? (estimatedTakeHome.detailed ? '控除設定から推定' : '実績の手取り率 ' + (estimatedTakeHome.ratio * 100).toFixed(1) + '% から推定') : '手取り実績または控除設定が必要です'}</p>
+                      <p style={{ margin: 0, fontSize: '10px', color: '#9ca3af' }}>{estimatedTakeHome ? (estimatedTakeHome.detailed ? '控除設定から推定' : estimatedTakeHome.source === 'default' ? '控除設定なしでも概算、設定で精度↑' : '実績の手取り率 ' + (estimatedTakeHome.ratio * 100).toFixed(1) + '% から推定') : '概算'}</p>
                     </div>
                     <p style={{ margin: 0, fontSize: '20px', fontWeight: '800', color: '#4f46e5', whiteSpace: 'nowrap' }}>{estimatedTakeHome ? '¥' + formatCurrency(estimatedTakeHome.amount) : '—'}</p>
                   </div>
@@ -1856,7 +1857,7 @@ const WorkScheduleCalculator = () => {
             {calculateSchedule.yearly.takeHomeRatio !== null ? (
               <>予想手取り＝予想年収 × 手取り率 <b style={{ color: '#7c3aed' }}>{(calculateSchedule.yearly.takeHomeRatio * 100).toFixed(1)}%</b>（手取りを入れた直近{calculateSchedule.yearly.takeHomeRatioCount}か月の平均）</>
             ) : (
-              <>月カードの「手取り額」を入力すると、予想手取りも表示されます。</>
+              <>控除設定・手取り実績がない場合も標準率で概算します。</>
             )}
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px' }}>
               <span>手取り率に使う月数:</span>
