@@ -620,7 +620,7 @@ const WorkScheduleCalculator = () => {
   // 手取り予想は対象月より前の、12月を除く直近実績から算出。未入力時は82%で概算する。
   // 詳細な控除設定は使わず、毎月の入力は実績手取り額だけで完結させる。
   const DEFAULT_TAKE_HOME_RATIO = 0.82;
-  const predictTake = (gross, targetYear, targetMonth, historyEntries) => {
+  const predictTake = (gross, targetYear, targetMonth, historyEntries = calculateSchedule.yearly.takeHomeEntries || []) => {
     // 予想対象月より前の、12月を除く直近Nか月を使用する。
     const targetKey = targetYear * 12 + targetMonth;
     const nRecent = settings.takeHomeMonths || 3;
