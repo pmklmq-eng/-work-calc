@@ -141,6 +141,17 @@ const DAY_LABELS = ['日', '月', '火', '水', '木', '金', '土'];
 const DAY_LABELS_FULL = ['日曜', '月曜', '火曜', '水曜', '木曜', '金曜', '土曜'];
 
 const STORAGE_KEY = 'workCalc_v4';
+const BACKUP_META_KEY = 'workCalc_backupMeta_v1';
+const makeDataFingerprint = (data) => {
+  const s = JSON.stringify(data);
+  let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+  for (let i = 0; i < s.length; i++) {
+    const n = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ n, 0x01000193);
+    h2 = Math.imul(h2 ^ (n + i), 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16)}-${(h2 >>> 0).toString(16)}-${s.length}`;
+};
 
 const Toggle = ({ value, onChange }) => (
   <div onClick={onChange} style={{ width: '44px', height: '24px', borderRadius: '12px', position: 'relative', background: value ? '#6366f1' : '#d1d5db', transition: 'background 0.2s', cursor: 'pointer', flexShrink: 0 }}>
@@ -672,6 +683,13 @@ const WorkScheduleCalculator = () => {
   };
 
   const [backupMsg, setBackupMsg] = useState('');
+  const [backupInfo, setBackupInfo] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(BACKUP_META_KEY) || 'null'); } catch (e) { return null; }
+  });
+  const currentDataFingerprint = makeDataFingerprint({ year, allYearsData, settings });
+  const backupIsLatest = !!backupInfo && backupInfo.fingerprint === currentDataFingerprint;
+  const backupStatusText = !backupInfo ? '未バックアップ' : backupIsLatest ? 'バックアップ最新' : 'バックアップ最新ではありません';
+  const backupStatusColor = !backupInfo ? '#6b7280' : backupIsLatest ? '#047857' : '#b45309';
   const [spouseOpen, setSpouseOpen] = useState(false);
   // 月カードのたたみ（過去の月は1行にたたむ）。monthOpen: 個別に開いた月、openAllPast: 過去月をすべて開く
   const [monthOpen, setMonthOpen] = useState({});
@@ -728,7 +746,14 @@ const WorkScheduleCalculator = () => {
       a.click();
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setBackupMsg('✅ バックアップファイルを書き出しました');
+      const meta = { exportedAt: new Date().toISOString(), fingerprint: currentDataFingerprint };
+      try {
+        localStorage.setItem(BACKUP_META_KEY, JSON.stringify(meta));
+        setBackupInfo(meta);
+        setBackupMsg('✅ バックアップファイルを書き出しました');
+      } catch (metaError) {
+        setBackupMsg('⚠️ ファイルは書き出しましたが、日時の記録に失敗しました');
+      }
     } catch (e) {
       setBackupMsg('⚠️ 書き出しに失敗しました');
     }
@@ -779,12 +804,18 @@ const WorkScheduleCalculator = () => {
                 {settings.includeYearEnd && <span>　／　年末年始: 12/{settings.yearEndStart}〜1/{settings.yearStartEnd}</span>}
               </p>
             </div>
-            <button
-              onClick={openSettings}
-              style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '10px 18px', background: '#f0f0ff', border: '1.5px solid #c7d2fe', borderRadius: '10px', color: '#4f46e5', fontWeight: '600', fontSize: '13px', cursor: 'pointer' }}
-            >
-              <Settings size={16} /> 設定変更
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              <button
+                onClick={openSettings}
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '10px 18px', background: '#f0f0ff', border: '1.5px solid #c7d2fe', borderRadius: '10px', color: '#4f46e5', fontWeight: '600', fontSize: '13px', cursor: 'pointer' }}
+              >
+                <Settings size={16} /> 設定変更
+              </button>
+              <span title={backupInfo ? `前回の書き出し：${new Date(backupInfo.exportedAt).toLocaleString('ja-JP')}` : 'バックアップを書き出すと日時を記録します'}
+                style={{ fontSize: '11px', fontWeight: '700', color: backupStatusColor, whiteSpace: 'nowrap' }}>
+                {backupStatusText}
+              </span>
+            </div>
           </div>
 
           {/* Year selector */}
@@ -1240,6 +1271,9 @@ const WorkScheduleCalculator = () => {
                     読み込み
                     <input type="file" accept=".json,application/json" onChange={importData} style={{ display: 'none' }} />
                   </label>
+                </div>
+                <div style={{ marginTop: '10px', padding: '8px 10px', background: '#fff', border: '1px solid #e5e7eb', borderRadius: '7px', fontSize: '11px', color: backupStatusColor, fontWeight: '700' }}>
+                  {backupStatusText}{backupInfo ? `（前回：${new Date(backupInfo.exportedAt).toLocaleString('ja-JP')}）` : ''}
                 </div>
                 {backupMsg && <p style={{ margin: '8px 0 0', fontSize: '12px', color: '#4b5563' }}>{backupMsg}</p>}
               </div>
