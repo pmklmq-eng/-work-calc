@@ -476,12 +476,47 @@ const WorkScheduleCalculator = () => {
       }
     }
     let payPartIncome = 0, paySideIncome = 0, payCommuteIncome = 0;
-    // 手取り率の計算用（手取りを入力済みの月: 勤務月ごとの総支給と手取り）
+    // 手取り率の計算用。勤務月ベースで、12月の実績は除外する。
     const thEntries = [];
-    if (delay > 0) {
-      // 前年分は下のループで追加
+    monthly.forEach(m => {
+      if (m.month !== 12 && m.takeHomePay !== null && m.total > 0) {
+        thEntries.push({ k: year * 12 + m.month, gross: m.total, take: m.takeHomePay });
+      }
+    });
+    // 年またぎに備え、前年の全月から実績を取得する（翌年1月は前年9〜11月を参照）。
+    const prevYear = year - 1;
+    const prevYearDataForRatio = allYearsData[prevYear] || {};
+    const prevHolidaysForRatio = getJapaneseHolidays(prevYear);
+    const prevYehForRatio = getYearEndHolidays(prevYear, settings);
+    for (let pm = 1; pm <= 11; pm++) {
+      const sv = prevYearDataForRatio[pm] || {};
+      if (sv.takeHomePay == null) continue;
+      const cfgP = termsFor(settings, prevYear, pm);
+      const lastDay = new Date(prevYear, pm, 0);
+      let prevWd = 0, prevHrs = 0;
+      for (let d = 1; d <= lastDay.getDate(); d++) {
+        const pdt = new Date(prevYear, pm - 1, d);
+        if (!isHoliday(pdt, prevHolidaysForRatio, prevYehForRatio, cfgP)) {
+          prevWd++;
+          prevHrs += getDayHours(cfgP, pdt.getDay());
+        }
+      }
+      const prevAbsent = Number(sv.absentDays) || 0;
+      const prevActualWd = Math.max(0, prevWd - prevAbsent);
+      const prevFinal = sv.finalAmount != null ? Number(sv.finalAmount) : null;
+      const prevBase = Math.round(netHours(prevHrs, prevWd, prevAbsent, cfgP, Number(sv.absentHours) || 0).hours * cfgP.hourlyWage);
+      const prevOTInc = Math.round(cfgP.hourlyWage * (Number(settings.overtimeRate) || 1.25) / 6 * (Number(sv.overtimeMinutes) || 0));
+      const prevHDInc = Math.round(cfgP.hourlyWage * (Number(settings.holidayRate) || 1.35) * avgHours(cfgP) * (Number(sv.holidayDays) || 0));
+      const prevExInc = Math.round(cfgP.hourlyWage * (Number(sv.extraHours) || 0));
+      const prevPartAmt = prevFinal !== null ? prevFinal : prevBase + prevOTInc + prevHDInc + prevExInc;
+      const prevSideAmt = (Number(sv.sideIncome) || 0) + getAllowance(settings.allowanceHistory, prevYear, pm);
+      const prevAutoCommute = Math.round(settings.commuteDistance * 2 * (settings.commuteRate || 20) * Math.max(0, prevActualWd - (Number(sv.paidDays) || 0)));
+      const prevCommuteAmt = sv.commuteOverride != null ? Number(sv.commuteOverride) : prevAutoCommute;
+      const prevGrossForRatio = prevPartAmt + prevSideAmt + prevCommuteAmt;
+      if (prevGrossForRatio > 0) {
+        thEntries.push({ k: prevYear * 12 + pm, gross: prevGrossForRatio, take: Number(sv.takeHomePay) });
+      }
     }
-    monthly.forEach(m => { if (m.takeHomePay !== null && m.total > 0) thEntries.push({ k: year * 12 + m.month, gross: m.total, take: m.takeHomePay }); });
     if (delay === 0) {
       payPartIncome    = totalPartIncome;
       paySideIncome    = totalSideIncome;
@@ -519,12 +554,11 @@ const WorkScheduleCalculator = () => {
         const prevCommuteAmt = sv.commuteOverride != null ? Number(sv.commuteOverride) : prevAutoCommute;
         payCommuteIncome += prevCommuteAmt;
         const prevGross = prevPartAmt + prevSideAmt + prevCommuteAmt;
-        if (sv.takeHomePay != null && prevGross > 0) thEntries.push({ k: (year - 1) * 12 + pm, gross: prevGross, take: Number(sv.takeHomePay) });
       }
     }
     const payTotalIncome = payPartIncome + paySideIncome + payCommuteIncome;
 
-    // 直近N か月の手取り率
+    // 12月を除いた直近Nか月の実績を、総支給合計に対する手取り合計の比率で計算
     const nRecent = settings.takeHomeMonths || 3;
     const recent = thEntries.sort((a, b) => b.k - a.k).slice(0, nRecent);
     const rGross = recent.reduce((a, e) => a + e.gross, 0);
@@ -1795,7 +1829,7 @@ const WorkScheduleCalculator = () => {
           </div>
           <div style={{ marginBottom: '12px', padding: '8px 10px', background: '#faf5ff', border: '1px solid #e9d5ff', borderRadius: '8px', fontSize: '11px', color: '#6b7280', lineHeight: 1.6 }}>
             {calculateSchedule.yearly.takeHomeRatio !== null ? (
-              <>予想手取り＝予想総収入 × 手取り率 <b style={{ color: '#7c3aed' }}>{(calculateSchedule.yearly.takeHomeRatio * 100).toFixed(1)}%</b>（実績を入力した直近{calculateSchedule.yearly.takeHomeRatioCount}か月の平均）</>
+              <>予想手取り＝予想総収入 × 手取り率 <b style={{ color: '#7c3aed' }}>{(calculateSchedule.yearly.takeHomeRatio * 100).toFixed(1)}%</b>（12月を除く実績{calculateSchedule.yearly.takeHomeRatioCount}か月の総支給・手取り合計から算出）</>
             ) : (
               <>手取り実績がないため、標準率82%で概算しています。実績を入力すると予想に反映します。</>
             )}
