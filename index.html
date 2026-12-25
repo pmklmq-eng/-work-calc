@@ -1839,7 +1839,7 @@ const WorkScheduleCalculator = () => {
           </div>
           <div style={{ marginBottom: '12px', padding: '8px 10px', background: '#faf5ff', border: '1px solid #e9d5ff', borderRadius: '8px', fontSize: '11px', color: '#6b7280', lineHeight: 1.6 }}>
             {calculateSchedule.yearly.takeHomeRatio !== null ? (
-              <>予想手取り＝予想総収入 × 手取り率 <b style={{ color: '#7c3aed' }}>{(calculateSchedule.yearly.takeHomeRatio * 100).toFixed(1)}%</b>（12月を除く実績{calculateSchedule.yearly.takeHomeRatioCount}か月の総支給・手取り合計から算出）</>
+              <>予想手取りは、予想する月ごとに、その月より前の12月以外の直近実績{settings.takeHomeMonths || 3}か月から手取り率を算出します。</>
             ) : (
               <>手取り実績がないため、標準率82%で概算しています。実績を入力すると予想に反映します。</>
             )}
