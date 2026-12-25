@@ -1332,24 +1332,40 @@ const WorkScheduleCalculator = () => {
                 <p style={{ margin: 0, fontSize: size || '17px', fontWeight: '800', color, whiteSpace: 'nowrap' }}>¥{formatCurrency(val)}</p>
               </div>
             ))}
-            {calculateSchedule.yearly.takeHomeCount > 0 && (
-              <>
-                <div style={{ background: 'white', borderRadius: '10px', padding: '11px 14px', border: '2px solid #c4b5fd', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                  <div>
-                    <p style={{ margin: 0, fontSize: '12px', color: '#9ca3af', fontWeight: '600' }}>手取り合計</p>
-                    <p style={{ margin: 0, fontSize: '10px', color: '#9ca3af' }}>{calculateSchedule.yearly.takeHomeCount}ヶ月分入力済み</p>
+            {(() => {
+              const y = calculateSchedule.yearly;
+              const monthlyGrossEstimate = y.payTotalIncome / 12;
+              const estimatedTakeHome = monthlyGrossEstimate > 0 ? predictTake(monthlyGrossEstimate, year, Math.max(1, 6 - (settings.paymentDelay || 0))) : null;
+              return (
+                <>
+                  {y.takeHomeCount > 0 && (
+                    <div style={{ background: 'white', borderRadius: '10px', padding: '11px 14px', border: '2px solid #c4b5fd', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                      <div>
+                        <p style={{ margin: 0, fontSize: '12px', color: '#9ca3af', fontWeight: '600' }}>手取り合計</p>
+                        <p style={{ margin: 0, fontSize: '10px', color: '#9ca3af' }}>{y.takeHomeCount}ヶ月分入力済み・実績</p>
+                      </div>
+                      <p style={{ margin: 0, fontSize: '20px', fontWeight: '800', color: '#7c3aed', whiteSpace: 'nowrap' }}>¥{formatCurrency(y.totalTakeHome)}</p>
+                    </div>
+                  )}
+                  {y.takeHomeCount > 0 && (
+                    <div style={{ background: 'white', borderRadius: '10px', padding: '11px 14px', border: '2px solid #ddd6fe', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                      <div>
+                        <p style={{ margin: 0, fontSize: '12px', color: '#9ca3af', fontWeight: '600' }}>月手取り（実績平均）</p>
+                        <p style={{ margin: 0, fontSize: '10px', color: '#9ca3af' }}>入力済み月の平均</p>
+                      </div>
+                      <p style={{ margin: 0, fontSize: '20px', fontWeight: '800', color: '#6d28d9', whiteSpace: 'nowrap' }}>¥{formatCurrency(y.totalTakeHome / y.takeHomeCount)}</p>
+                    </div>
+                  )}
+                  <div style={{ background: 'white', borderRadius: '10px', padding: '11px 14px', border: '2px solid #a5b4fc', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                    <div>
+                      <p style={{ margin: 0, fontSize: '12px', color: '#9ca3af', fontWeight: '600' }}>月手取り（予想）</p>
+                      <p style={{ margin: 0, fontSize: '10px', color: '#9ca3af' }}>{estimatedTakeHome ? (estimatedTakeHome.detailed ? '控除設定から推定' : '実績の手取り率 ' + (estimatedTakeHome.ratio * 100).toFixed(1) + '% から推定') : '手取り実績または控除設定が必要です'}</p>
+                    </div>
+                    <p style={{ margin: 0, fontSize: '20px', fontWeight: '800', color: '#4f46e5', whiteSpace: 'nowrap' }}>{estimatedTakeHome ? '¥' + formatCurrency(estimatedTakeHome.amount) : '—'}</p>
                   </div>
-                  <p style={{ margin: 0, fontSize: '20px', fontWeight: '800', color: '#7c3aed', whiteSpace: 'nowrap' }}>¥{formatCurrency(calculateSchedule.yearly.totalTakeHome)}</p>
-                </div>
-                <div style={{ background: 'white', borderRadius: '10px', padding: '11px 14px', border: '2px solid #ddd6fe', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                  <div>
-                    <p style={{ margin: 0, fontSize: '12px', color: '#9ca3af', fontWeight: '600' }}>月手取り</p>
-                    <p style={{ margin: 0, fontSize: '10px', color: '#9ca3af' }}>入力済み月の平均</p>
-                  </div>
-                  <p style={{ margin: 0, fontSize: '20px', fontWeight: '800', color: '#6d28d9', whiteSpace: 'nowrap' }}>¥{formatCurrency(calculateSchedule.yearly.totalTakeHome / calculateSchedule.yearly.takeHomeCount)}</p>
-                </div>
-              </>
-            )}
+                </>
+              );
+            })()}
           </div>
         </div>
 
