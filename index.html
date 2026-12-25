@@ -685,8 +685,14 @@ const WorkScheduleCalculator = () => {
     const delay = settings.paymentDelay || 0;
     const head = ['勤務年', '勤務月', '支払月', '区分', '勤務日数', '欠勤日数', '欠勤時間', '基本給', '時間外', '休日出勤', '追加勤務(割増なし)', '最終調整額(入力時のみ)', 'パート収入', 'その他収入(手当含む)', '交通費', '総支給', '手取り(実績)', '予想手取り', '有給使用(日換算)', '有給残(月末・日)'];
     const rows = [head];
+    const csvTakeHistory = (calculateSchedule.yearly.takeHomeEntries || []).map(e => ({
+      k: e.k, month: e.k % 12 || 12, gross: e.gross, take: e.take
+    }));
     calculateSchedule.monthly.forEach(m => {
-      const pt = m.takeHomePay === null ? predictTake(m.total, year, m.month) : null;
+      const pt = m.takeHomePay === null ? predictTake(m.total, year, m.month, csvTakeHistory) : null;
+      if (m.takeHomePay === null && m.month !== 12 && pt) {
+        csvTakeHistory.push({ k: year * 12 + m.month, month: m.month, gross: m.total, take: pt.amount });
+      }
       const pm = ((m.month - 1 + delay) % 12) + 1;
       rows.push([year, m.month, pm, m.takeHomePay !== null ? '実績' : '予測', m.actualWorkDays, m.absentDays, m.absentHoursIn || 0, m.baseIncome, m.overtimeIncome, m.holidayIncome, m.extraIncome, m.finalAmount !== null ? m.finalAmount : '', m.partIncome, m.sideIncome, m.commuteIncome, m.total, m.takeHomePay !== null ? m.takeHomePay : '', pt ? pt.amount : '', Math.round((m.paidUsed || 0) * 100) / 100, (leaveRemaining(year, m.month) === null ? '' : Math.round(leaveRemaining(year, m.month) * 100) / 100)]);
     });
