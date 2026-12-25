@@ -1733,8 +1733,7 @@ const WorkScheduleCalculator = () => {
                     </div>
                   );
                 })()}
-                {/* 手取り入力行（翌年払いの月は非表示） */}
-                {data.month <= 12 - (settings.paymentDelay || 0) && (
+                {/* 手取り入力行：翌月払いの翌年分も表示 */}
                   <div style={{ padding: '8px 14px', background: '#f5f3ff', borderTop: '1px solid #ede9fe', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
                       <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: '600' }}>手取り額</span>
@@ -1757,7 +1756,6 @@ const WorkScheduleCalculator = () => {
                         style={{ width: '100px', minWidth: 0, flex: '1 1 70px', padding: '4px 4px', textAlign: 'center', border: '1.5px solid #c4b5fd', borderRadius: '5px', fontSize: '13px', fontWeight: '700', color: '#7c3aed' }} placeholder="手入力" />
                     </div>
                   </div>
-                )}
               </div>
             ))}
 
