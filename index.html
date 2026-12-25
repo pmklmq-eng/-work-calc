@@ -688,7 +688,14 @@ const WorkScheduleCalculator = () => {
   const [openAllPast, setOpenAllPast] = useState(false);
   const todayD = new Date();
   const isPastMonth = (y, m) => y < todayD.getFullYear() || (y === todayD.getFullYear() && m < todayD.getMonth() + 1);
-  const isCollapsed = (key, y, m) => isPastMonth(y, m) && !openAllPast && !monthOpen[key];
+  // 支払い月が今月または翌月になる勤務月カードは、入力しやすいよう自動で開いておく
+  const isPriorityPaymentMonth = (y, m) => {
+    const payDate = new Date(y, m - 1 + (settings.paymentDelay || 0), 1);
+    const currentPayDate = new Date(todayD.getFullYear(), todayD.getMonth(), 1);
+    const nextPayDate = new Date(todayD.getFullYear(), todayD.getMonth() + 1, 1);
+    return payDate.getTime() === currentPayDate.getTime() || payDate.getTime() === nextPayDate.getTime();
+  };
+  const isCollapsed = (key, y, m) => isPastMonth(y, m) && !isPriorityPaymentMonth(y, m) && !openAllPast && !monthOpen[key];
   const toggleMonth = (key) => setMonthOpen(p => ({ ...p, [key]: !p[key] }));
   const MonthSummary = ({ k, label, tag, workDays, gross, take, leave, leaveTxt, pd, ph, bg, border }) => (
     <button type="button" onClick={() => toggleMonth(k)}
@@ -1475,7 +1482,7 @@ const WorkScheduleCalculator = () => {
                           支払{((pm - 1 + settings.paymentDelay) % 12) + 1}月
                         </span>
                         <span style={{ fontSize: '10px', color: '#b45309', background: '#fef3c7', borderRadius: '6px', padding: '2px 5px', whiteSpace: 'nowrap' }}>前年分</span>
-                        {isPastMonth(prevYear, pm) && !openAllPast && <button type="button" onClick={() => toggleMonth(`prev-${pm}`)} style={{ border: 'none', background: 'none', color: '#6366f1', fontSize: '11px', cursor: 'pointer', padding: 0, whiteSpace: 'nowrap' }}>▲ たたむ</button>}
+                        {isPastMonth(prevYear, pm) && !isPriorityPaymentMonth(prevYear, pm) && !openAllPast && <button type="button" onClick={() => toggleMonth(`prev-${pm}`)} style={{ border: 'none', background: 'none', color: '#6366f1', fontSize: '11px', cursor: 'pointer', padding: 0, whiteSpace: 'nowrap' }}>▲ たたむ</button>}
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <span style={{ fontSize: '11px', color: prevAbsent > 0 ? '#dc2626' : '#92400e', whiteSpace: 'nowrap' }}>
@@ -1607,7 +1614,7 @@ const WorkScheduleCalculator = () => {
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', background: idx % 2 === 0 ? '#f8f9ff' : '#f3f4f6', borderBottom: '1px solid #e5e7eb', flexWrap: 'wrap', gap: '4px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'nowrap' }}>
                     <span style={{ fontWeight: '800', fontSize: '16px', color: '#1e1b4b', whiteSpace: 'nowrap' }}>{data.month}月</span>
-                    {isPastMonth(year, data.month) && !openAllPast && <button type="button" onClick={() => toggleMonth(`${year}-${data.month}`)} style={{ border: 'none', background: 'none', color: '#6366f1', fontSize: '11px', cursor: 'pointer', padding: 0, whiteSpace: 'nowrap' }}>▲ たたむ</button>}
+                    {isPastMonth(year, data.month) && !isPriorityPaymentMonth(year, data.month) && !openAllPast && <button type="button" onClick={() => toggleMonth(`${year}-${data.month}`)} style={{ border: 'none', background: 'none', color: '#6366f1', fontSize: '11px', cursor: 'pointer', padding: 0, whiteSpace: 'nowrap' }}>▲ たたむ</button>}
                     {settings.paymentDelay > 0 && (
                       <span style={{ fontSize: '10px', color: '#9ca3af', background: 'white', border: '1px solid #e5e7eb', borderRadius: '8px', padding: '2px 5px', whiteSpace: 'nowrap' }}>
                         支払{((data.month - 1 + settings.paymentDelay) % 12) + 1}月
