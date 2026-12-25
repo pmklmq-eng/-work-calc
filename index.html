@@ -620,21 +620,25 @@ const WorkScheduleCalculator = () => {
   // 手取り予想は対象月より前の、12月を除く直近実績から算出。未入力時は82%で概算する。
   // 詳細な控除設定は使わず、毎月の入力は実績手取り額だけで完結させる。
   const DEFAULT_TAKE_HOME_RATIO = 0.82;
-  const predictTake = (gross, targetYear = year, targetMonth = 12) => {
-    // 予想対象月より前の実績から、12月を除いた直近Nか月を使用する。
+  const predictTake = (gross, targetYear, targetMonth, historyEntries) => {
+    // 予想対象月より前の、12月を除く直近Nか月を使用する。
     const targetKey = targetYear * 12 + targetMonth;
     const nRecent = settings.takeHomeMonths || 3;
-    const entries = (calculateSchedule.yearly.takeHomeEntries || [])
-      .filter(e => e.k < targetKey)
+    const entries = historyEntries
+      .filter(e => e.k < targetKey && e.month !== 12)
       .sort((a, b) => b.k - a.k)
       .slice(0, nRecent);
     const grossSum = entries.reduce((sum, e) => sum + e.gross, 0);
     const takeSum = entries.reduce((sum, e) => sum + e.take, 0);
-    const r = grossSum > 0 ? takeSum / grossSum : null;
-    if (r !== null) return { amount: Math.round(gross * r), detailed: false, ratio: r, source: 'actual', count: entries.length };
-    return { amount: Math.round(gross * DEFAULT_TAKE_HOME_RATIO), detailed: false, ratio: DEFAULT_TAKE_HOME_RATIO, source: 'default', count: 0 };
+    const r = grossSum > 0 ? takeSum / grossSum : DEFAULT_TAKE_HOME_RATIO;
+    return { amount: Math.round(gross * r), detailed: false, ratio: r, source: grossSum > 0 ? 'actual' : 'default', count: entries.length };
   };
 
+  // 将来年を順番に計算し、予測した月の手取りも次月以降の参照履歴へ追加する。
+  // ただし12月は手取り率の参照履歴へ追加しない。
+  const futureTakeHistory = (calculateSchedule.yearly.takeHomeEntries || []).map(e => ({
+    k: e.k, month: e.k % 12 || 12, gross: e.gross, take: e.take
+  }));
   const calculateFutureIncome = (targetYear) => {
     const delay = settings.paymentDelay || 0;
     const getWd = (ty, month) => {
@@ -651,23 +655,26 @@ const WorkScheduleCalculator = () => {
     };
     let total = 0;
     let allowance = 0;
-    let take = 0, takeOk = true;
+    let take = 0;
     const addMonth = (y, m) => {
       const r = getWd(y, m);
       const al = getAllowance(settings.allowanceHistory, y, m);
       total += r;
       allowance += al;
-      const pt = predictTake(r + al, y, m);
-      if (pt === null) takeOk = false; else take += pt.amount;
+      const pt = predictTake(r + al, y, m, futureTakeHistory);
+      take += pt.amount;
+      if (m !== 12) {
+        futureTakeHistory.push({ k: y * 12 + m, month: m, gross: r + al, take: pt.amount });
+      }
     };
     if (delay === 0) {
       for (let m = 1; m <= 12; m++) addMonth(targetYear, m);
     } else {
-      // 前年(13-delay)月〜当年(12-delay)月分
+      // 支払年の対象は前年(13-delay)月〜当年(12-delay)月。
       for (let m = 13 - delay; m <= 12; m++) addMonth(targetYear - 1, m);
       for (let m = 1; m <= 12 - delay; m++) addMonth(targetYear, m);
     }
-    return { income: total + allowance, take: takeOk ? take : null };
+    return { income: total + allowance, take };
   };
 
   const futureYears = [1, 2, 3, 4, 5].map(offset => ({
