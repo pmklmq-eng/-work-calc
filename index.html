@@ -582,14 +582,10 @@ const WorkScheduleCalculator = () => {
     return `${neg ? '−' : ''}${d}日${d > 0 && hs ? 'と' : ''}${hs}`.replace(/^(−?)0日と/, '$1');
   };
 
-  // 予想手取り: 控除設定を優先し、次に実績手取り率、どちらもなければ標準率で概算
-  const DEFAULT_TAKE_HOME_RATIO = 0.82; // 控除・実績未入力時の暫定目安
-  const predictTake = (gross, wy, wm) => {
-    const delay = settings.paymentDelay || 0;
-    let m = wm + delay, y = wy;
-    while (m > 12) { m -= 12; y++; }
-    const c = takeHomeCalc(gross, settings.deduct, y, m);
-    if (c !== null) return { amount: c, detailed: true };
+  // 手取り予想は実績入力から算出した手取り率を優先。未入力時は82%で概算する。
+  // 詳細な控除設定は使わず、毎月の入力は実績手取り額だけで完結させる。
+  const DEFAULT_TAKE_HOME_RATIO = 0.82;
+  const predictTake = (gross) => {
     const r = calculateSchedule.yearly.takeHomeRatio;
     if (r !== null) return { amount: Math.round(gross * r), detailed: false, ratio: r, source: 'actual' };
     return { amount: Math.round(gross * DEFAULT_TAKE_HOME_RATIO), detailed: false, ratio: DEFAULT_TAKE_HOME_RATIO, source: 'default' };
@@ -1058,59 +1054,7 @@ const WorkScheduleCalculator = () => {
                 <button type="button" onClick={() => setSettingsDraft(p => ({ ...p, termsHistory: [...(p.termsHistory || []), { year, month: 1, hourlyWage: p.hourlyWage, workHours: p.workHours, dayHours: { ...(p.dayHours || {}) }, workDays: [...p.workDays] }] }))} style={{ padding: '8px 14px', border: '1.5px dashed #6366f1', borderRadius: '8px', background: 'white', color: '#6366f1', fontWeight: '700', fontSize: '13px', cursor: 'pointer' }}>＋ 途中変更を追加</button>
               </Collapse>
 
-              {/* 手取りを詳しく計算 */}
-              <Collapse title="手取りを詳しく計算" badge={(Number(settingsDraft.deduct?.resident) > 0 || Number(settingsDraft.deduct?.health) > 0 || Number(settingsDraft.deduct?.pension) > 0) ? '入力あり' : ''}
-                open={!!settingsDraft._openDeduct} onToggle={() => setSettingsDraft(p => ({ ...p, _openDeduct: !p._openDeduct }))}>
-                {(() => {
-                  const d = settingsDraft.deduct || {};
-                  const upd = (k, v) => setSettingsDraft(p => ({ ...p, deduct: { ...(p.deduct || {}), [k]: v } }));
-                  const num = (v) => v === '' ? '' : Number(v);
-                  const inp = { padding: '8px 4px', border: '1.5px solid #d1d5db', borderRadius: '8px', fontSize: '16px', textAlign: 'center' };
-                  const lab = { fontSize: '12px', color: '#6b7280' };
-                  const row = { display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', marginBottom: '8px' };
-                  return (
-                    <div>
-                      <p style={{ margin: '0 0 10px', fontSize: '11px', color: '#6b7280', lineHeight: 1.5 }}>給与明細を見て、月額を入れておくと、予想手取りを「手取り率」ではなく控除から計算します。空欄、または期限が切れたものは、自動で手取り率の予想に戻ります。</p>
-                      <div style={row}>
-                        <span style={lab}>住民税 月額 ¥</span>
-                        <input type="number" value={d.resident || ''} placeholder="0" onChange={e => upd('resident', num(e.target.value))} style={{ ...inp, width: '76px', minWidth: 0 }} />
-                        <span style={{ width: '100%', height: 0 }} />
-                        <input type="number" value={d.residentYear || ''} onChange={e => upd('residentYear', num(e.target.value))} style={{ ...inp, width: '62px', minWidth: 0 }} />
-                        <span style={lab}>年6月〜翌年5月分</span>
-                      </div>
-                      <div style={row}>
-                        <span style={lab}>健康保険 月額 ¥</span>
-                        <input type="number" value={d.health || ''} placeholder="0" onChange={e => upd('health', num(e.target.value))} style={{ ...inp, width: '80px' }} />
-                      </div>
-                      <div style={row}>
-                        <span style={lab}>厚生年金 月額 ¥</span>
-                        <input type="number" value={d.pension || ''} placeholder="0" onChange={e => upd('pension', num(e.target.value))} style={{ ...inp, width: '80px' }} />
-                      </div>
-                      <div style={row}>
-                        <span style={lab}>適用</span>
-                        <input type="number" value={d.insYear || ''} onChange={e => upd('insYear', num(e.target.value))} style={{ ...inp, width: '62px', minWidth: 0 }} />
-                        <span style={lab}>年</span>
-                        <select value={d.insMonth || 4} onChange={e => upd('insMonth', Number(e.target.value))} style={inp}>
-                          {[1,2,3,4,5,6,7,8,9,10,11,12].map(m => <option key={m} value={m}>{m}</option>)}
-                        </select>
-                        <span style={lab}>月〜</span><span style={{ ...lab, flexBasis: '100%', fontSize: '11px', color: '#9ca3af' }}>↑ 保険料が変わった月から12か月分に使います</span>
-                      </div>
-                      <div style={row}>
-                        <span style={lab}>雇用保険料率</span>
-                        <input type="number" step="0.01" value={d.empRate === undefined ? 0.5 : d.empRate} onChange={e => upd('empRate', num(e.target.value))} style={{ ...inp, width: '64px' }} />
-                        <span style={lab}>%</span><span style={{ ...lab, flexBasis: '100%', fontSize: '11px', color: '#9ca3af' }}>給与から自動計算します（通常は0.5）</span>
-                      </div>
-                      <div style={row}>
-                        <span style={lab}>所得税 月額 ¥</span>
-                        <input type="number" value={d.incomeTax === undefined || d.incomeTax === null ? '' : d.incomeTax} placeholder="自動" onChange={e => upd('incomeTax', num(e.target.value))} style={{ ...inp, width: '80px' }} />
-                        <span style={{ ...lab, flexBasis: '100%', fontSize: '11px', color: '#9ca3af' }}>空欄なら源泉徴収の目安で自動計算</span>
-                      </div>
-                      <p style={{ margin: 0, fontSize: '11px', color: '#9ca3af', lineHeight: 1.5 }}>※ 住民税は6月の給料から変わるので、6月の明細を見て入れ直してください。保険料の見直しがあったときも入れ直してください。所得税は年末調整で戻る分は含みません。目安としてご利用ください。</p>
-                    </div>
-                  );
-                })()}
-              </Collapse>
-
+              {/* 手取り予想は月ごとの実績入力から学習するため、控除の個別入力欄は設けない */}
               {/* 有給の残数（簡易） */}
               <Collapse title="有給の残数（簡易）" badge={settingsDraft.paidLeave && settingsDraft.paidLeave.asOfYear ? '設定あり' : ''}
                 open={!!settingsDraft._openLeave} onToggle={() => setSettingsDraft(p => ({ ...p, _openLeave: !p._openLeave }))}>
@@ -1354,7 +1298,7 @@ const WorkScheduleCalculator = () => {
                       <p style={{ margin: 0, fontSize: '20px', fontWeight: '800', color: '#6d28d9', whiteSpace: 'nowrap' }}>¥{formatCurrency(y.totalTakeHome / y.takeHomeCount)}</p>
                     </div>
                   )}
-                  {y.takeHomeCount < 12 && (
+                  {(
                     <div style={{ background: 'white', borderRadius: '10px', padding: '11px 14px', border: '2px solid #a5b4fc', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                       <p style={{ margin: 0, fontSize: '13px', color: '#9ca3af', fontWeight: '600', flex: '1', minWidth: 0 }}>月手取り・予想</p>
                       <p style={{ margin: 0, fontSize: '20px', fontWeight: '800', color: '#4f46e5', whiteSpace: 'nowrap' }}>{estimatedTakeHome ? '¥' + formatCurrency(estimatedTakeHome.amount) : '—'}</p>
@@ -1851,9 +1795,9 @@ const WorkScheduleCalculator = () => {
           </div>
           <div style={{ marginBottom: '12px', padding: '8px 10px', background: '#faf5ff', border: '1px solid #e9d5ff', borderRadius: '8px', fontSize: '11px', color: '#6b7280', lineHeight: 1.6 }}>
             {calculateSchedule.yearly.takeHomeRatio !== null ? (
-              <>予想手取り＝予想年収 × 手取り率 <b style={{ color: '#7c3aed' }}>{(calculateSchedule.yearly.takeHomeRatio * 100).toFixed(1)}%</b>（手取りを入れた直近{calculateSchedule.yearly.takeHomeRatioCount}か月の平均）</>
+              <>予想手取り＝予想総収入 × 手取り率 <b style={{ color: '#7c3aed' }}>{(calculateSchedule.yearly.takeHomeRatio * 100).toFixed(1)}%</b>（実績を入力した直近{calculateSchedule.yearly.takeHomeRatioCount}か月の平均）</>
             ) : (
-              <>控除設定・手取り実績がない場合も標準率で概算します。</>
+              <>手取り実績がないため、標準率82%で概算しています。実績を入力すると予想に反映します。</>
             )}
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px' }}>
               <span>手取り率に使う月数:</span>
